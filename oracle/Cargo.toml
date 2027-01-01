@@ -1,0 +1,26 @@
+[package]
+name = "oracle_crypto"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# The real crates, at the versions that this library was compared with.
+[dependencies]
+aes-gcm = "=0.11.1"
+base64 = "=0.23.1"
+blake2 = "=0.10.6"
+hkdf = "=0.12.4"
+hmac = "=0.12.1"
+rattle_crypto = { path = ".." }
+ring = "=0.17.14"
+serde_json = "1"
+sha2 = "=0.10.9"
+subtle = "=2.6.1"
+ulid = "=3.0.0"
+uuid = { version = "=1.29.0", features = ["v4"] }
+# Makes the RSA keys, and signs by hand.
+num-bigint-dig = { version = "0.8", features = ["prime", "rand"] }
+rand_core = "0.6"
+rsa = "0.9"
+wycheproof = { version = "0.6", default-features = false, features = ["rsa_sig"] }

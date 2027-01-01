@@ -1,0 +1,10 @@
+[package]
+name = "rattle_crypto_link"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Compiles and links rattle_crypto's C for cargo"
+
+[build-dependencies]
+cc = "1"
