@@ -2,7 +2,8 @@
 
 Measured on January 1, 2027, 1:00 to 1:03 PM PST, in an x86-64 Linux container with 20 processors, reserved for this run
 (load average 2.5 to 3.3). 7 rounds, each program once per round. Nanoseconds per operation: the median, and the minimum in
-brackets. The machine was not perfectly quiet: the slowest round of a program took up to 2.6 times as long as its fastest, for
+brackets. The machine was not quiet: outside the container a game ran, and the processor was probably slowed down for
+heat. So the numbers are too high, and they are to be measured again. The slowest round of a program took up to 2.6 times as long as its fastest, for
 new_rattle on AES-GCM. So read small differences as none.
 Every program printed the same checksum of its results for a workload ("same").
 

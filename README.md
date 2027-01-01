@@ -110,7 +110,7 @@ Run with Rattle at commit `3237c1496`, Bazel 9.4.0 and rustc 1.96.1.
 
 ## Speed
 
-Microseconds, medians of 7 runs. [bench/RESULTS.md](bench/RESULTS.md) has all of it, with four rivals in Rattle.
+Microseconds, medians of 7 runs on a machine that wasn't quiet, so take them as rough. [bench/RESULTS.md](bench/RESULTS.md) has all of it, with four rivals in Rattle.
 
 | | This library, Rattle | This library, cargo | The crates |
 |---|---|---|---|
