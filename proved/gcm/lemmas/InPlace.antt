@@ -1,0 +1,43 @@
+-- What sealing with AES-256-GCM says of lengths, for the texts in place of `src/lib.rt`.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from RattleGenerated.Prelude use Err, Ok
+from native.Bool use leb
+from native.List use length, length-append
+from std.Bool use Bool, cond, false, true
+from std.List use List, ◌++◌
+from std.Path use refl, ◌≡◌
+from Rattle.crypto_aead.specs.Algorithms use aes_gcm, seal
+from Rattle.crypto_aead.specs.Lemmas.Laws use length-sealed, sealed-is
+from Rattle.crypto_aead.types use error-MessageTooLong
+
+declined : {A E : Type 0} (fits : Bool) {whole : A} {expected error : E}
+    → cond fits (Ok whole) (Err expected) ≡ Err error → fits ≡ false
+declined true never = absurd (grind only never)
+declined false _ = refl
+
+-- A text is refused only if it is too long.
+pub too_long : (key iv a p : List ℕ) (error : error-MessageTooLong)
+    → seal aes_gcm key iv a p ≡ Err error → 2 ^ 36 - 32 < length p
+unfolding seal
+too_long key iv a p error is =
+    let long = declined (leb (length p) (2 ^ 36 - 32)) is in grind only long
+
+pub length_sealed : (key iv a p sealed : List ℕ)
+    → seal aes_gcm key iv a p ≡ Ok sealed → length sealed ≡ length p + 16
+length_sealed key iv a p sealed is = length-sealed aes_gcm key iv a p sealed is
+
+-- A sealed message and its plaintext, when the tag is apart.
+pub length_opened : (key iv a p c t : List ℕ)
+    → length t ≡ 16
+    → seal aes_gcm key iv a p ≡ Ok (c ++ t) → length p ≡ length c
+length_opened key iv a p c t long is =
+    omega only (length-sealed aes_gcm key iv a p (c ++ t) is, length-append c t, long)
+
+-- No text seals to a message that is too long.
+pub within_limit : (key iv a p c t : List ℕ)
+    → length t ≡ 16
+    → seal aes_gcm key iv a p ≡ Ok (c ++ t) → length c ≤ 2 ^ 36 - 32
+within_limit key iv a p c t long is =
+    let fits : length p ≤ 2 ^ 36 - 32 = (sealed-is aes_gcm key iv a p (c ++ t) is).0 in
+    omega only (fits, length_opened key iv a p c t long is)

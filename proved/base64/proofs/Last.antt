@@ -1,0 +1,221 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Last ⦃this_target : ThisTarget⦄ where
+
+-- The ends of a text and of an input.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+use Rattle.crypto_base64.crate.needs as needs
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.crypto_base64.types use Padding
+from Rattle.crypto_base64.specs.Rfc4648 use and_then, decode_from, encode, quad
+from Rattle.crypto_base64.specs.Lemmas.Ends use
+    After, drop1, drop2, drop3, drop4-all, drop5, first-wrong, fourth-wrong, last-four, last-one, last-three,
+    last-three-pad, last-two, last-two-pad, last-two-pads, none-left, pad-before, second-wrong, third-wrong
+
+-- From the characters that are left to the input.
+back : (url : Bool) (mode : Padding) (n : ℕ) (out l t : List ℕ) → drop n l ≡ t
+    → After url mode n out t ≡ and_then (Ok out) (decode_from url mode n (drop n l))
+back url mode n out l t e = ap (After url mode n out) (sym e)
+
+pub decode_last-returns-then-count-eq0 {𝓁} : needs.decode_last-returns-then-count-eq0-goal {𝓁}
+decode_last-returns-then-count-eq0 known =
+    let a = known.args in
+    let c : length a.input.now ≡ a.n = omega (known.if-count-eq0.is, known.count.is, known.len.ensures.value, known.requires) in
+    ap Ok (sym (append-nil a.out)) ∙ back a.url a.mode a.n a.out a.input.now [] (none-left a.input.now a.n c)
+
+pub decode_last-returns-in-None {𝓁} : needs.decode_last-returns-in-None-goal {𝓁}
+decode_last-returns-in-None known =
+    let a = known.args in
+    first-wrong a.url a.mode a.n a.out
+        known.element-input.value _
+        (sym known.value.ensures.equal ∙ known.in-None.is)
+      ∙ back a.url a.mode a.n a.out a.input.now _ (drop_next a.input.now a.n known.element-input.is)
+
+pub decode_last-returns-then-count-eq1 {𝓁} : needs.decode_last-returns-then-count-eq1-goal {𝓁}
+decode_last-returns-then-count-eq1 known =
+    let a = known.args in
+    let c : length a.input.now ≡ a.n + 1 = omega (known.if-count-eq1.is, known.count.is, known.len.ensures.value, known.requires) in
+    last-one a.url a.mode a.n a.out
+        known.element-input.value known.in-Some.field-0
+        (sym known.value.ensures.equal ∙ known.in-Some.is)
+      ∙ back a.url a.mode a.n a.out a.input.now _ (drop1 a.input.now a.n _ known.element-input.is c)
+
+pub decode_last-returns-in-None-2 {𝓁} : needs.decode_last-returns-in-None-2-goal {𝓁}
+decode_last-returns-in-None-2 known =
+    let a = known.args in
+    let l = a.input.now in
+    second-wrong a.url a.mode a.n a.out
+        known.element-input.value known.element-input-2.value known.in-Some.field-0 _
+        (sym known.value.ensures.equal ∙ known.in-Some.is)
+        (sym known.value-2.ensures.equal ∙ known.in-None-value.is)
+      ∙ back a.url a.mode a.n a.out l _
+          (drop_next l a.n known.element-input.is ∙ ap (λ t. known.element-input.value ∷ t) (drop_next l (a.n + 1) known.element-input-2.is))
+
+pub decode_last-returns-then-count-eq2 {𝓁} : needs.decode_last-returns-then-count-eq2-goal {𝓁}
+decode_last-returns-then-count-eq2 known =
+    let a = known.args in
+    let c : length a.input.now ≡ a.n + 2 = omega (known.if-count-eq2.is, known.count.is, known.len.ensures.value, known.requires) in
+    known.end2.ensures.value
+      ∙ (last-two a.url a.mode a.n a.out
+        known.element-input.value known.element-input-2.value known.in-Some.field-0 known.in-Some-value.field-0
+        (sym known.value.ensures.equal ∙ known.in-Some.is)
+          (sym known.value-2.ensures.equal ∙ known.in-Some-value.is)
+      ∙ back a.url a.mode a.n a.out a.input.now _ (drop2 a.input.now a.n _ _ known.element-input.is known.element-input-2.is c))
+
+pub decode_last-returns-then-count-eq3 {𝓁} : needs.decode_last-returns-then-count-eq3-goal {𝓁}
+decode_last-returns-then-count-eq3 known =
+    let a = known.args in
+    let c : length a.input.now ≡ a.n + 3 = omega (known.if-count-eq3.is, known.count.is, known.len.ensures.value, known.requires) in
+    known.end2-then-count-eq3.ensures.value
+      ∙ (last-two-pad a.url a.mode a.n a.out
+        known.element-input.value known.element-input-2.value known.in-Some.field-0 known.in-Some-value.field-0
+        (sym known.value.ensures.equal ∙ known.in-Some.is)
+          (sym known.value-2.ensures.equal ∙ known.in-Some-value.is)
+      ∙ back a.url a.mode a.n a.out a.input.now _
+          (drop3 a.input.now a.n _ _ _ known.element-input.is known.element-input-2.is
+            (known.element-input-3.is ∙ ap Some known.if-c2-eq61.is) c))
+
+pub decode_last-returns-then-input-eq61 {𝓁} : needs.decode_last-returns-then-input-eq61-goal {𝓁}
+decode_last-returns-then-input-eq61 known =
+    let a = known.args in
+    let c : length a.input.now ≡ a.n + 4 = omega (known.if-count-eq0.is, known.if-count-eq1.is, known.if-count-eq2.is,
+          known.if-count-eq3.is, known.count.is, known.len.ensures.value, known.requires) in
+    known.end2-then-input-eq61.ensures.value
+      ∙ (last-two-pads a.url a.mode a.n a.out
+        known.element-input.value known.element-input-2.value known.in-Some.field-0 known.in-Some-value.field-0
+        (sym known.value.ensures.equal ∙ known.in-Some.is)
+          (sym known.value-2.ensures.equal ∙ known.in-Some-value.is)
+      ∙ back a.url a.mode a.n a.out a.input.now _
+          (drop4-all a.input.now a.n _ _ _ _ known.element-input.is known.element-input-2.is
+            (known.element-input-3.is ∙ ap Some known.if-c2-eq61.is) (known.element-input-4.is ∙ ap Some known.if-input-eq61.is) c))
+
+pub decode_last-returns-then-c2-eq61 {𝓁} : needs.decode_last-returns-then-c2-eq61-goal {𝓁}
+decode_last-returns-then-c2-eq61 known =
+    let a = known.args in
+    let c : length a.input.now ≡ a.n + 4 = omega (known.if-count-eq0.is, known.if-count-eq1.is, known.if-count-eq2.is,
+          known.if-count-eq3.is, known.count.is, known.len.ensures.value, known.requires) in
+    pad-before a.url a.mode a.n a.out
+        known.element-input.value known.element-input-2.value known.element-input-4.value known.in-Some.field-0 known.in-Some-value.field-0
+        (sym known.value.ensures.equal ∙ known.in-Some.is)
+        (sym known.value-2.ensures.equal ∙ known.in-Some-value.is) known.if-input-eq61.is
+      ∙ back a.url a.mode a.n a.out a.input.now _
+          (drop4-all a.input.now a.n _ _ _ _ known.element-input.is known.element-input-2.is
+            (known.element-input-3.is ∙ ap Some known.if-c2-eq61.is) known.element-input-4.is c)
+
+pub decode_last-returns-in-None-3 {𝓁} : needs.decode_last-returns-in-None-3-goal {𝓁}
+decode_last-returns-in-None-3 known =
+    let a = known.args in
+    let l = a.input.now in
+    let s : a.n + 1 + 1 ≡ a.n + 2 = omega in
+    third-wrong a.url a.mode a.n a.out
+        known.element-input.value known.element-input-2.value known.element-input-3.value known.in-Some.field-0 known.in-Some-value.field-0 _
+        (sym known.value.ensures.equal ∙ known.in-Some.is)
+        (sym known.value-2.ensures.equal ∙ known.in-Some-value.is) known.if-c2-eq61.is
+        (sym known.value-3.ensures.equal ∙ known.in-None-value-2.is)
+      ∙ back a.url a.mode a.n a.out l _
+          (drop_next l a.n known.element-input.is ∙ ap (λ t. known.element-input.value ∷ t)
+            (drop_next l (a.n + 1) known.element-input-2.is ∙ ap (λ t. known.element-input-2.value ∷ t)
+              (drop_next l (a.n + 1 + 1) (ap (get_elem? l) s ∙ known.element-input-3.is))))
+
+pub decode_last-returns-then-count-eq3-2 {𝓁} : needs.decode_last-returns-then-count-eq3-2-goal {𝓁}
+decode_last-returns-then-count-eq3-2 known =
+    let a = known.args in
+    let c : length a.input.now ≡ a.n + 3 = omega (known.if-count-eq3-2.is, known.count.is, known.len.ensures.value, known.requires) in
+    known.end3.ensures.value
+      ∙ (last-three a.url a.mode a.n a.out
+        known.element-input.value known.element-input-2.value known.element-input-3.value known.in-Some.field-0 known.in-Some-value.field-0 known.in-Some-value-2.field-0
+        (sym known.value.ensures.equal ∙ known.in-Some.is)
+          (sym known.value-2.ensures.equal ∙ known.in-Some-value.is) known.if-c2-eq61.is
+          (sym known.value-3.ensures.equal ∙ known.in-Some-value-2.is)
+      ∙ back a.url a.mode a.n a.out a.input.now _
+          (drop3 a.input.now a.n _ _ _ known.element-input.is known.element-input-2.is known.element-input-3.is c))
+
+pub decode_last-returns-then-c3-eq61 {𝓁} : needs.decode_last-returns-then-c3-eq61-goal {𝓁}
+decode_last-returns-then-c3-eq61 known =
+    let a = known.args in
+    let c : length a.input.now ≡ a.n + 4 = omega (known.if-count-eq0.is, known.if-count-eq1.is, known.if-count-eq2.is,
+          known.if-count-eq3-2.is, known.count.is, known.len.ensures.value, known.requires) in
+    known.end3-then-c3-eq61.ensures.value
+      ∙ (last-three-pad a.url a.mode a.n a.out
+        known.element-input.value known.element-input-2.value known.element-input-3.value known.in-Some.field-0 known.in-Some-value.field-0 known.in-Some-value-2.field-0
+        (sym known.value.ensures.equal ∙ known.in-Some.is)
+          (sym known.value-2.ensures.equal ∙ known.in-Some-value.is) known.if-c2-eq61.is
+          (sym known.value-3.ensures.equal ∙ known.in-Some-value-2.is)
+      ∙ back a.url a.mode a.n a.out a.input.now _
+          (drop4-all a.input.now a.n _ _ _ _ known.element-input.is known.element-input-2.is known.element-input-3.is
+            (known.element-input-4.is ∙ ap Some known.if-c3-eq61.is) c))
+
+pub decode_last-returns-in-None-4 {𝓁} : needs.decode_last-returns-in-None-4-goal {𝓁}
+decode_last-returns-in-None-4 known =
+    let a = known.args in
+    let c : length a.input.now ≡ a.n + 4 = omega (known.if-count-eq0.is, known.if-count-eq1.is, known.if-count-eq2.is,
+          known.if-count-eq3-2.is, known.count.is, known.len.ensures.value, known.requires) in
+    fourth-wrong a.url a.mode a.n a.out
+        known.element-input.value known.element-input-2.value known.element-input-3.value known.element-input-4.value known.in-Some.field-0 known.in-Some-value.field-0 known.in-Some-value-2.field-0
+        (sym known.value.ensures.equal ∙ known.in-Some.is)
+        (sym known.value-2.ensures.equal ∙ known.in-Some-value.is) known.if-c2-eq61.is
+        (sym known.value-3.ensures.equal ∙ known.in-Some-value-2.is) known.if-c3-eq61.is
+        (sym known.value-4.ensures.equal ∙ known.in-None-value-3.is)
+      ∙ back a.url a.mode a.n a.out a.input.now _
+          (drop4-all a.input.now a.n _ _ _ _ known.element-input.is known.element-input-2.is known.element-input-3.is
+            known.element-input-4.is c)
+
+pub decode_last-returns {𝓁} : needs.decode_last-returns-goal {𝓁}
+decode_last-returns known =
+    let a = known.args in
+    let c : length a.input.now ≡ a.n + 4 = omega (known.if-count-eq0.is, known.if-count-eq1.is, known.if-count-eq2.is,
+          known.if-count-eq3-2.is, known.count.is, known.len.ensures.value, known.requires) in
+    ap Ok (equal_appends known.extend_from_slice.ensures.value)
+      ∙ (last-four a.url a.mode a.n a.out
+        known.element-input.value known.element-input-2.value known.element-input-3.value known.element-input-4.value known.in-Some.field-0 known.in-Some-value.field-0 known.in-Some-value-2.field-0 known.in-Some-value-3.field-0
+        (sym known.value.ensures.equal ∙ known.in-Some.is)
+          (sym known.value-2.ensures.equal ∙ known.in-Some-value.is) known.if-c2-eq61.is
+          (sym known.value-3.ensures.equal ∙ known.in-Some-value-2.is) known.if-c3-eq61.is
+          (sym known.value-4.ensures.equal ∙ known.in-Some-value-3.is)
+      ∙ back a.url a.mode a.n a.out a.input.now _
+          (drop4-all a.input.now a.n _ _ _ _ known.element-input.is known.element-input-2.is known.element-input-3.is
+            known.element-input-4.is c))
+
+pub encode_last-returns-then-rest-eq0 {𝓁} : needs.encode_last-returns-then-rest-eq0-goal {𝓁}
+encode_last-returns-then-rest-eq0 known =
+    let a = known.args in
+    let c : length a.input.now ≡ a.i = omega (known.if-rest-eq0.is, known.rest.is, known.len.ensures.value, known.requires) in
+    known.end-out ∙ (sym (append-nil a.out.old) ∙ ap (λ t. a.out.old ++ encode a.url a.pad t) (sym (none-left a.input.now a.i c)))
+
+pub encode_last-returns-then-rest-eq1 {𝓁} : needs.encode_last-returns-then-rest-eq1-goal {𝓁}
+encode_last-returns-then-rest-eq1 known =
+    let a = known.args in
+    let c : length a.input.now ≡ a.i + 1 = omega (known.if-rest-eq1.is, known.rest.is, known.len.ensures.value, known.requires) in
+    known.encode_one.ensures.value ∙ ap (λ t. a.out.old ++ encode a.url a.pad t) (sym (drop1 a.input.now a.i _ known.element-input.is c))
+
+pub encode_last-returns-then-rest-eq2 {𝓁} : needs.encode_last-returns-then-rest-eq2-goal {𝓁}
+encode_last-returns-then-rest-eq2 known =
+    let a = known.args in
+    let c : length a.input.now ≡ a.i + 2 = omega (known.if-rest-eq2.is, known.rest.is, known.len.ensures.value, known.requires) in
+    known.encode_two.ensures.value ∙ ap (λ t. a.out.old ++ encode a.url a.pad t) (sym (drop2 a.input.now a.i _ _ known.element-input.is known.element-input-2.is c))
+
+pub encode_last-returns-then-rest-eq3 {𝓁} : needs.encode_last-returns-then-rest-eq3-goal {𝓁}
+encode_last-returns-then-rest-eq3 known =
+    let a = known.args in
+    let c : length a.input.now ≡ a.i + 3 = omega (known.if-rest-eq3.is, known.rest.is, known.len.ensures.value, known.requires) in
+    known.encode_three.ensures.value ∙ ap (λ t. a.out.old ++ t) (sym (append-nil (quad a.url known.element-input.value known.element-input-2.value known.element-input-3.value)) ∙ ap (encode a.url a.pad) (sym (drop3 a.input.now a.i _ _ _ known.element-input.is known.element-input-2.is known.element-input-3.is c)))
+
+pub encode_last-returns-then-rest-eq4 {𝓁} : needs.encode_last-returns-then-rest-eq4-goal {𝓁}
+encode_last-returns-then-rest-eq4 known =
+    let a = known.args in
+    let c : length a.input.now ≡ a.i + 4 = omega (known.if-rest-eq4.is, known.rest.is, known.len.ensures.value, known.requires) in
+    known.encode_four.ensures.value ∙ ap (λ t. a.out.old ++ encode a.url a.pad t) (sym (drop4-all a.input.now a.i _ _ _ _ known.element-input.is known.element-input-2.is known.element-input-3.is known.element-input-4.is c))
+
+pub encode_last-returns {𝓁} : needs.encode_last-returns-goal {𝓁}
+encode_last-returns known =
+    let a = known.args in
+    let c : length a.input.now ≡ a.i + 5 = omega (known.if-rest-eq0.is, known.if-rest-eq1.is, known.if-rest-eq2.is, known.if-rest-eq3.is, known.if-rest-eq4.is, known.rest.is, known.len.ensures.value, known.requires) in
+    known.encode_five.ensures.value ∙ ap (λ t. a.out.old ++ encode a.url a.pad t) (sym (drop5 a.input.now a.i _ _ _ _ _ known.element-input.is known.element-input-2.is known.element-input-3.is known.element-input-4.is known.element-input-5.is c))

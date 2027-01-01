@@ -1,0 +1,38 @@
+-- Known answers of //proved/aead's definition of AES-256-GCM, proved by `refl`: AnTT computes it on
+-- each vector. The cases are from McGrew and Viega, "The Galois/Counter Mode of Operation (GCM)"
+-- (2005), Appendix B, and from Wycheproof's aes_gcm_test.json.
+
+from RattleGenerated.Prelude use Ok
+from native.Bits use test_bit
+from native.List use replicate
+from std.List use [], zip_with, ◌∷◌
+from std.Path use refl, ◌≡◌
+from Rattle.crypto_aead.specs.Aes use cipher, mix_column, next_word, power, round_keys, shift_rows, sub_byte, xtime
+from Rattle.crypto_aead.specs.Algorithms use aes_gcm, seal
+from Rattle.crypto_aead.specs.Gcm use times_x
+from Rattle.crypto_aead.specs.Polynomials use product
+
+-- McGrew–Viega test case 13 (AES-256): GCM-AE
+pub kat-seal-tc13 : seal aes_gcm [ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 ] [ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 ] [] [] ≡ Ok [ 83, 15, 138, 251, 199, 69, 54, 185, 169, 99, 180, 241, 196, 203, 115, 139 ]
+unfolding cipher mix_column next_word power round_keys shift_rows sub_byte xtime seal times_x product replicate test_bit zip_with
+kat-seal-tc13 = refl
+
+-- McGrew–Viega test case 14 (AES-256): GCM-AE
+pub kat-seal-tc14 : seal aes_gcm [ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 ] [ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 ] [] [ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 ] ≡ Ok [ 206, 167, 64, 61, 77, 96, 107, 110, 7, 78, 197, 211, 186, 243, 157, 24, 208, 209, 200, 167, 153, 153, 107, 240, 38, 91, 152, 181, 212, 138, 185, 25 ]
+unfolding cipher mix_column next_word power round_keys shift_rows sub_byte xtime seal times_x product replicate test_bit zip_with
+kat-seal-tc14 = refl
+
+-- McGrew–Viega test case 15 (AES-256): GCM-AE
+pub kat-seal-tc15 : seal aes_gcm [ 254, 255, 233, 146, 134, 101, 115, 28, 109, 106, 143, 148, 103, 48, 131, 8, 254, 255, 233, 146, 134, 101, 115, 28, 109, 106, 143, 148, 103, 48, 131, 8 ] [ 202, 254, 186, 190, 250, 206, 219, 173, 222, 202, 248, 136 ] [] [ 217, 49, 50, 37, 248, 132, 6, 229, 165, 89, 9, 197, 175, 245, 38, 154, 134, 167, 169, 83, 21, 52, 247, 218, 46, 76, 48, 61, 138, 49, 138, 114, 28, 60, 12, 149, 149, 104, 9, 83, 47, 207, 14, 36, 73, 166, 181, 37, 177, 106, 237, 245, 170, 13, 230, 87, 186, 99, 123, 57, 26, 175, 210, 85 ] ≡ Ok [ 82, 45, 193, 240, 153, 86, 125, 7, 244, 127, 55, 163, 42, 132, 66, 125, 100, 58, 140, 220, 191, 229, 192, 201, 117, 152, 162, 189, 37, 85, 209, 170, 140, 176, 142, 72, 89, 13, 187, 61, 167, 176, 139, 16, 86, 130, 136, 56, 197, 246, 30, 99, 147, 186, 122, 10, 188, 201, 246, 98, 137, 128, 21, 173, 176, 148, 218, 197, 217, 52, 113, 189, 236, 26, 80, 34, 112, 227, 204, 108 ]
+unfolding cipher mix_column next_word power round_keys shift_rows sub_byte xtime seal times_x product replicate test_bit zip_with
+kat-seal-tc15 = refl
+
+-- McGrew–Viega test case 16 (AES-256): GCM-AE
+pub kat-seal-tc16 : seal aes_gcm [ 254, 255, 233, 146, 134, 101, 115, 28, 109, 106, 143, 148, 103, 48, 131, 8, 254, 255, 233, 146, 134, 101, 115, 28, 109, 106, 143, 148, 103, 48, 131, 8 ] [ 202, 254, 186, 190, 250, 206, 219, 173, 222, 202, 248, 136 ] [ 254, 237, 250, 206, 222, 173, 190, 239, 254, 237, 250, 206, 222, 173, 190, 239, 171, 173, 218, 210 ] [ 217, 49, 50, 37, 248, 132, 6, 229, 165, 89, 9, 197, 175, 245, 38, 154, 134, 167, 169, 83, 21, 52, 247, 218, 46, 76, 48, 61, 138, 49, 138, 114, 28, 60, 12, 149, 149, 104, 9, 83, 47, 207, 14, 36, 73, 166, 181, 37, 177, 106, 237, 245, 170, 13, 230, 87, 186, 99, 123, 57 ] ≡ Ok [ 82, 45, 193, 240, 153, 86, 125, 7, 244, 127, 55, 163, 42, 132, 66, 125, 100, 58, 140, 220, 191, 229, 192, 201, 117, 152, 162, 189, 37, 85, 209, 170, 140, 176, 142, 72, 89, 13, 187, 61, 167, 176, 139, 16, 86, 130, 136, 56, 197, 246, 30, 99, 147, 186, 122, 10, 188, 201, 246, 98, 118, 252, 110, 206, 15, 78, 23, 104, 205, 223, 136, 83, 187, 45, 85, 27 ]
+unfolding cipher mix_column next_word power round_keys shift_rows sub_byte xtime seal times_x product replicate test_bit zip_with
+kat-seal-tc16 = refl
+
+-- Wycheproof aes_gcm_test.json tcId 91 (valid, Ktv): seal, and open of the result
+pub kat-seal-wp91 : seal aes_gcm [ 146, 172, 227, 227, 72, 205, 130, 16, 146, 205, 146, 26, 163, 84, 99, 116, 41, 154, 180, 98, 9, 105, 27, 194, 139, 135, 82, 209, 127, 18, 60, 32 ] [ 0, 17, 34, 51, 68, 85, 102, 119, 136, 153, 170, 187 ] [ 0, 0, 0, 0, 255, 255, 255, 255 ] [ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 ] ≡ Ok [ 226, 122, 189, 210, 210, 165, 61, 47, 19, 107, 154, 74, 37, 121, 82, 147, 1, 188, 251, 113, 199, 141, 64, 96, 245, 44 ]
+unfolding cipher mix_column next_word power round_keys shift_rows sub_byte xtime seal times_x product replicate test_bit zip_with
+kat-seal-wp91 = refl

@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# FIPS 180-4's SHA-256, and HMAC (RFC 2104) and HKDF (RFC 5869) over it, in AnTT (specs/), which the
+# contracts of //proved/sha256 and //proved/mac cite, with facts about them and their known answers
+# (lemmas/). It has no code.
+rattle_library(
+    name = "crypto_fips180",
+    visibility = ["//visibility:public"],
+    deps = ["@rattle//library/std"],
+)

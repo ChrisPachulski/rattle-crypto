@@ -1,0 +1,177 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Hash ⦃this_target : ThisTarget⦄ where
+
+-- `Blake2s` gives the digest of what it has taken. The answers for `update` and `last_state` follow
+-- packages/blake2/proofs/Blake2b.antt (BLAKE2b) of github.com/rattlebell/fundamentals at commit
+-- 47daff1a4202. Licensed under the Apache License, Version 2.0. Modified for rattle-crypto,
+-- 2026-12-31.
+
+from Prim.Native.Nat use bit_xor, min, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_copies
+from Rattle.core.specs.Numbers.Bits use little_endian
+use Rattle.crypto_blake2s.crate.needs as needs
+from Rattle.crypto_blake2s.crate.proofs.Rows use eight, read
+from Rattle.crypto_blake2s.crate.proofs.Streams use flush, last, taken
+from Rattle.crypto_blake2s.specs use at
+from Rattle.crypto_rfc7693.specs.Blake2s use F, blake2s, blake2s256, first_bytes, first_state, words
+from Rattle.crypto_rfc7693.specs.Lemmas.Stream use hashed, padded_end, streamed
+from native.List use get_or, length, lengths, replicate, take, take-take, take_of_length-le
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub hash-impl-Blake2s-new-returns {𝓁} : needs.hash-impl-Blake2s-new-returns-goal {𝓁}
+unfolding first_state
+hash-impl-Blake2s-new-returns known =
+    let nn = known.args.output_size in
+    (known.if-output_size-gt32.is, (refl, λ rest.
+      ap (λ word. first_bytes nn (hashed [
+            word, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19 ] 0 rest))
+          known.first.is
+        ∙ streamed nn rest))
+
+pub hash-impl-Blake2s-update-loop-rest-preserved {𝓁} : needs.hash-impl-Blake2s-update-loop-rest-preserved-goal {𝓁}
+hash-impl-Blake2s-update-loop-rest-preserved known =
+    let nn = known.fields_of-self.output_size in
+    let block = known.loop-rest.self-block in
+    let rest = known.loop-rest.rest.now in
+    let h = known.loop-rest.self-h in
+    let before = known.loop-rest.self-before in
+    let from = known.if-filled-eq64.self-filled in
+    let to = known.end.result in
+    let new = known.borrow-index.new in
+    let any : 0 < length rest = grind_qf in
+    let fits : to ≤ 64 = grind lengths in
+    let same : (after : List ℕ)
+        → take to new ++ (known.split_at-part.result.1.now ++ after) ≡ take from block ++ (rest ++ after) =
+      λ after. rw known.split_at-part.ensures.rest (
+        taken block rest after from to known.min.result new grind_qf grind_qf grind_qf) in
+    (fits, known.loop-rest.invariant.1, λ after.
+      ap (λ list. first_bytes nn (hashed known.if-filled-eq64.self-h known.if-filled-eq64.self-before list)) (same after)
+      ∙ elim known.if-filled-eq64.branch [
+        | inl way ↦
+          let is_full = way.if-filled-eq64.is in
+          let whole : block ≡ take 64 block = sym (take_of_length-le block {i = 64} omega) in
+          let flushed =
+            flush h block (rest ++ after) before known.ranges-loop-rest.self-block-length (omega lengths) in
+          rw (way.self-h-is, way.self-before-is, way.self-filled-is, way.compress.ensures.value,
+              way.wrapping_add-before.ensures.value) (
+            ap (first_bytes nn)
+              (sym flushed ∙ ap (λ list. hashed h before (list ++ (rest ++ after))) whole)
+            ∙ rw is_full at (known.loop-rest.invariant.2 after))
+        | inr way ↦ rw (way.self-h-is, way.self-before-is, way.self-filled-is) (known.loop-rest.invariant.2 after)
+        ])
+
+pub hash-impl-Blake2s-update-returns {𝓁} : needs.hash-impl-Blake2s-update-returns-goal {𝓁}
+hash-impl-Blake2s-update-returns known nn m absorbed =
+    let none : known.loop-rest.rest.now ≡ [] = grind_qf in
+    rw known.end-self (
+      known.loop-rest.invariant.1 ∙ absorbed.0,
+      λ rest.
+        rw none at (known.loop-rest.invariant.2 rest)
+          ∙ absorbed.1 (known.args.data.now ++ rest)
+          ∙ ap (blake2s nn []) (sym (append_assoc m known.args.data.now rest)))
+
+pub hash-impl-Blake2s-finalize_into-returns-clause-digest {𝓁} :
+    needs.hash-impl-Blake2s-finalize_into-returns-clause-digest-goal {𝓁}
+hash-impl-Blake2s-finalize_into-returns-clause-digest known nn m _ absorbed =
+    let size : known.args.self.0 ≡ known.fields_of-self.output_size = ap (λ s. s.0) known.fields_of-self.is in
+    let copied : known.args.out.new ≡ take known.fields_of-self.output_size known.last_state-bytes.result = grind_qf in
+    copied
+      ∙ ap (λ n. take n known.last_state-bytes.result) (sym size)
+      ∙ known.last_state-bytes.ensures.value
+      ∙ absorbed.1 []
+      ∙ ap (blake2s nn []) (append-nil m)
+
+-- The first nn bytes of a state's 32.
+shorter : (nn : ℕ) (h : List ℕ) → nn ≤ 32 → take nn (first_bytes 32 h) ≡ first_bytes nn h
+unfolding first_bytes
+shorter nn h few =
+    let least : min nn 32 ≡ nn = omega in
+    take-take nn 32 _ ∙ ap (λ n. take n _) least
+
+pub hash-impl-Blake2s-last_state-returns {𝓁} : needs.hash-impl-Blake2s-last_state-returns-goal {𝓁}
+unfolding padded_end
+hash-impl-Blake2s-last_state-returns known =
+    let self = known.fields_of-self in
+    let pending = take self.filled self.block in
+    let len : length pending ≡ self.filled = grind lengths in
+    let zeros = equal_copies _ _ known.fill.ensures.value in
+    let rest : length known.index.result.old ≡ 64 - length pending = grind lengths in
+    let block : known.borrow-index.new ≡ padded_end pending = grind_qf (zeros, rest) in
+    let is_hash : known.borrow-compress.new ≡ hashed self.h self.before (pending ++ []) =
+      known.compress.ensures.value
+        ∙ rw (block, known.wrapping_add.ensures.value, append-nil pending) (
+          sym (last self.h self.before pending self.filled len omega)) in
+    rw self.is (
+      ap (take self.output_size) known.bytes_of.ensures.value
+        ∙ shorter self.output_size known.borrow-compress.new known.invariant_of-self.small
+        ∙ ap (first_bytes self.output_size) is_hash)
+
+pub hash-bytes_of-returns {𝓁} : needs.hash-bytes_of-returns-goal {𝓁}
+unfolding first_bytes
+hash-bytes_of-returns known =
+    let h = known.args.h.now in
+    let byte : (i k x w : ℕ) (bytes : List ℕ)
+        → get_or bytes k 0 ≡ x → bytes ≡ little_endian 4 w → get_or h i 0 ≡ w
+        → x ≡ get_or (little_endian 4 (at h i)) k 0 =
+      λ i k x w bytes is made word.
+        sym is ∙ ap (λ l. get_or l k 0) made ∙ ap (λ w. get_or (little_endian 4 w) k 0) (sym word) in
+    let h0 = read h 0 _ known.element-h.is in
+    let h1 = read h 1 _ known.element-h-2.is in
+    let h2 = read h 2 _ known.element-h-3.is in
+    let h3 = read h 3 _ known.element-h-4.is in
+    let h4 = read h 4 _ known.element-h-5.is in
+    let h5 = read h 5 _ known.element-h-6.is in
+    let h6 = read h 6 _ known.element-h-7.is in
+    let h7 = read h 7 _ known.element-h-8.is in
+    let b0 = byte 0 0 _ _ _ (read _ 0 _ known.element-value.is) known.to_le_bytes-b0.ensures.value h0 in
+    let b1 = byte 0 1 _ _ _ (read _ 1 _ known.element-value-2.is) known.to_le_bytes-b0.ensures.value h0 in
+    let b2 = byte 0 2 _ _ _ (read _ 2 _ known.element-value-3.is) known.to_le_bytes-b0.ensures.value h0 in
+    let b3 = byte 0 3 _ _ _ (read _ 3 _ known.element-value-4.is) known.to_le_bytes-b0.ensures.value h0 in
+    let b4 = byte 1 0 _ _ _ (read _ 0 _ known.element-value-5.is) known.to_le_bytes-b4.ensures.value h1 in
+    let b5 = byte 1 1 _ _ _ (read _ 1 _ known.element-value-6.is) known.to_le_bytes-b4.ensures.value h1 in
+    let b6 = byte 1 2 _ _ _ (read _ 2 _ known.element-value-7.is) known.to_le_bytes-b4.ensures.value h1 in
+    let b7 = byte 1 3 _ _ _ (read _ 3 _ known.element-value-8.is) known.to_le_bytes-b4.ensures.value h1 in
+    let b8 = byte 2 0 _ _ _ (read _ 0 _ known.element-value-9.is) known.to_le_bytes-b8.ensures.value h2 in
+    let b9 = byte 2 1 _ _ _ (read _ 1 _ known.element-value-10.is) known.to_le_bytes-b8.ensures.value h2 in
+    let b10 = byte 2 2 _ _ _ (read _ 2 _ known.element-value-11.is) known.to_le_bytes-b8.ensures.value h2 in
+    let b11 = byte 2 3 _ _ _ (read _ 3 _ known.element-value-12.is) known.to_le_bytes-b8.ensures.value h2 in
+    let b12 = byte 3 0 _ _ _ (read _ 0 _ known.element-value-13.is) known.to_le_bytes-b12.ensures.value h3 in
+    let b13 = byte 3 1 _ _ _ (read _ 1 _ known.element-value-14.is) known.to_le_bytes-b12.ensures.value h3 in
+    let b14 = byte 3 2 _ _ _ (read _ 2 _ known.element-value-15.is) known.to_le_bytes-b12.ensures.value h3 in
+    let b15 = byte 3 3 _ _ _ (read _ 3 _ known.element-value-16.is) known.to_le_bytes-b12.ensures.value h3 in
+    let b16 = byte 4 0 _ _ _ (read _ 0 _ known.element-value-17.is) known.to_le_bytes-b16.ensures.value h4 in
+    let b17 = byte 4 1 _ _ _ (read _ 1 _ known.element-value-18.is) known.to_le_bytes-b16.ensures.value h4 in
+    let b18 = byte 4 2 _ _ _ (read _ 2 _ known.element-value-19.is) known.to_le_bytes-b16.ensures.value h4 in
+    let b19 = byte 4 3 _ _ _ (read _ 3 _ known.element-value-20.is) known.to_le_bytes-b16.ensures.value h4 in
+    let b20 = byte 5 0 _ _ _ (read _ 0 _ known.element-value-21.is) known.to_le_bytes-b20.ensures.value h5 in
+    let b21 = byte 5 1 _ _ _ (read _ 1 _ known.element-value-22.is) known.to_le_bytes-b20.ensures.value h5 in
+    let b22 = byte 5 2 _ _ _ (read _ 2 _ known.element-value-23.is) known.to_le_bytes-b20.ensures.value h5 in
+    let b23 = byte 5 3 _ _ _ (read _ 3 _ known.element-value-24.is) known.to_le_bytes-b20.ensures.value h5 in
+    let b24 = byte 6 0 _ _ _ (read _ 0 _ known.element-value-25.is) known.to_le_bytes-b24.ensures.value h6 in
+    let b25 = byte 6 1 _ _ _ (read _ 1 _ known.element-value-26.is) known.to_le_bytes-b24.ensures.value h6 in
+    let b26 = byte 6 2 _ _ _ (read _ 2 _ known.element-value-27.is) known.to_le_bytes-b24.ensures.value h6 in
+    let b27 = byte 6 3 _ _ _ (read _ 3 _ known.element-value-28.is) known.to_le_bytes-b24.ensures.value h6 in
+    let b28 = byte 7 0 _ _ _ (read _ 0 _ known.element-value-29.is) known.to_le_bytes-b28.ensures.value h7 in
+    let b29 = byte 7 1 _ _ _ (read _ 1 _ known.element-value-30.is) known.to_le_bytes-b28.ensures.value h7 in
+    let b30 = byte 7 2 _ _ _ (read _ 2 _ known.element-value-31.is) known.to_le_bytes-b28.ensures.value h7 in
+    let b31 = byte 7 3 _ _ _ (read _ 3 _ known.element-value-32.is) known.to_le_bytes-b28.ensures.value h7 in
+    (λ j. [
+        b0 j, b1 j, b2 j, b3 j, b4 j, b5 j, b6 j, b7 j,
+        b8 j, b9 j, b10 j, b11 j, b12 j, b13 j, b14 j, b15 j,
+        b16 j, b17 j, b18 j, b19 j, b20 j, b21 j, b22 j, b23 j,
+        b24 j, b25 j, b26 j, b27 j, b28 j, b29 j, b30 j, b31 j
+      ]) ∙ ap (first_bytes 32) (sym (eight h known.ranges.h-length))
+
+pub hash-blake2s256-returns {𝓁} : needs.hash-blake2s256-returns-goal {𝓁}
+unfolding blake2s256 replicate
+hash-blake2s256-returns known =
+    elim known.after-match-new.branch [
+    | inl way ↦
+      let fresh = rw way.in-Some.is at known.new.ensures.value in
+      let absorbed = way.update.ensures.value 32 [] fresh.1 in
+      let written = way.finalize_into-_written.ensures.right_length.1 (sym absorbed.0) in
+      way.out-is ∙ way.finalize_into-_written.ensures.digest 32 known.args.data.now written absorbed
+    | inr way ↦ absurd (omega (rw way.in-None.is at known.new.ensures.value))
+    ]

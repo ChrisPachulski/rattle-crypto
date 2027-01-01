@@ -1,0 +1,94 @@
+-- The 16 steps of the message schedule written out, and 16 rounds as a part of the 64: lemmas
+-- that cite no goal.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from native.List use drop, drop-eq-get_or-cons, get_or, length, take
+from std.List use List, [], ◌∷◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+from Rattle.crypto_fips180.specs.Sha256 use k224_256, repeati, shuffle_core_pre
+from Rattle.crypto_sha256.specs.Code256 use next256, round256, rounds256, window256, ws_next256, ws_next_inner256
+from Rattle.crypto_sha256.crate.proofs.Window256 use at-window256
+
+-- Four elements from an index on.
+pub take4 : (b : List ℕ) (i : ℕ) → i + 4 ≤ length b →
+    take 4 (drop i b) ≡ [ get_or b i 0, get_or b (i + 1) 0, get_or b (i + 2) 0, get_or b (i + 3) 0 ]
+take4 b i le =
+    let n1 : suc i ≡ i + 1 = omega in
+    let n2 : suc (i + 1) ≡ i + 2 = omega in
+    let n3 : suc (i + 2) ≡ i + 3 = omega in
+    let d0 : drop i b ≡ get_or b i 0 ∷ drop (i + 1) b = drop-eq-get_or-cons b i 0 (omega) ∙ ap (λ n. get_or b i 0 ∷ drop n b) n1 in
+    let d1 : drop (i + 1) b ≡ get_or b (i + 1) 0 ∷ drop (i + 2) b = drop-eq-get_or-cons b (i + 1) 0 (omega) ∙ ap (λ n. get_or b (i + 1) 0 ∷ drop n b) n2 in
+    let d2 : drop (i + 2) b ≡ get_or b (i + 2) 0 ∷ drop (i + 3) b = drop-eq-get_or-cons b (i + 2) 0 (omega) ∙ ap (λ n. get_or b (i + 2) 0 ∷ drop n b) n3 in
+    let d3 : drop (i + 3) b ≡ get_or b (i + 3) 0 ∷ drop (suc (i + 3)) b = drop-eq-get_or-cons b (i + 3) 0 (omega) in
+    ap (take 4) (d0 ∙ ap (λ l. get_or b i 0 ∷ l) (d1 ∙ ap (λ l. get_or b (i + 1) 0 ∷ l) (d2 ∙ ap (λ l. get_or b (i + 2) 0 ∷ l) d3)))
+
+-- `ws_next256`, one named word at a time.
+pub ws_next256-unrolled : (e0 e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 e14 e15 v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 : ℕ) →
+    v0 ≡ next256 e0 e1 e9 e14 →
+    v1 ≡ next256 e1 e2 e10 e15 →
+    v2 ≡ next256 e2 e3 e11 v0 →
+    v3 ≡ next256 e3 e4 e12 v1 →
+    v4 ≡ next256 e4 e5 e13 v2 →
+    v5 ≡ next256 e5 e6 e14 v3 →
+    v6 ≡ next256 e6 e7 e15 v4 →
+    v7 ≡ next256 e7 e8 v0 v5 →
+    v8 ≡ next256 e8 e9 v1 v6 →
+    v9 ≡ next256 e9 e10 v2 v7 →
+    v10 ≡ next256 e10 e11 v3 v8 →
+    v11 ≡ next256 e11 e12 v4 v9 →
+    v12 ≡ next256 e12 e13 v5 v10 →
+    v13 ≡ next256 e13 e14 v6 v11 →
+    v14 ≡ next256 e14 e15 v7 v12 →
+    v15 ≡ next256 e15 v0 v8 v13 →
+    ws_next256 [ e0, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15 ] ≡ [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15 ]
+ws_next256-unrolled e0 e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 e14 e15 v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 =
+    let E = [ e0, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15 ] in
+    let p1 : repeati 1 ws_next_inner256 E ≡ [ v0, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15 ] =
+        ap (λ v. [ v, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15 ]) (sym h0) in
+    let p2 : repeati 2 ws_next_inner256 E ≡ [ v0, v1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15 ] =
+        ap (ws_next_inner256 1) p1 ∙ ap (λ v. [ v0, v, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15 ]) (sym h1) in
+    let p3 : repeati 3 ws_next_inner256 E ≡ [ v0, v1, v2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15 ] =
+        ap (ws_next_inner256 2) p2 ∙ ap (λ v. [ v0, v1, v, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15 ]) (sym h2) in
+    let p4 : repeati 4 ws_next_inner256 E ≡ [ v0, v1, v2, v3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15 ] =
+        ap (ws_next_inner256 3) p3 ∙ ap (λ v. [ v0, v1, v2, v, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15 ]) (sym h3) in
+    let p5 : repeati 5 ws_next_inner256 E ≡ [ v0, v1, v2, v3, v4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15 ] =
+        ap (ws_next_inner256 4) p4 ∙ ap (λ v. [ v0, v1, v2, v3, v, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15 ]) (sym h4) in
+    let p6 : repeati 6 ws_next_inner256 E ≡ [ v0, v1, v2, v3, v4, v5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15 ] =
+        ap (ws_next_inner256 5) p5 ∙ ap (λ v. [ v0, v1, v2, v3, v4, v, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15 ]) (sym h5) in
+    let p7 : repeati 7 ws_next_inner256 E ≡ [ v0, v1, v2, v3, v4, v5, v6, e7, e8, e9, e10, e11, e12, e13, e14, e15 ] =
+        ap (ws_next_inner256 6) p6 ∙ ap (λ v. [ v0, v1, v2, v3, v4, v5, v, e7, e8, e9, e10, e11, e12, e13, e14, e15 ]) (sym h6) in
+    let p8 : repeati 8 ws_next_inner256 E ≡ [ v0, v1, v2, v3, v4, v5, v6, v7, e8, e9, e10, e11, e12, e13, e14, e15 ] =
+        ap (ws_next_inner256 7) p7 ∙ ap (λ v. [ v0, v1, v2, v3, v4, v5, v6, v, e8, e9, e10, e11, e12, e13, e14, e15 ]) (sym h7) in
+    let p9 : repeati 9 ws_next_inner256 E ≡ [ v0, v1, v2, v3, v4, v5, v6, v7, v8, e9, e10, e11, e12, e13, e14, e15 ] =
+        ap (ws_next_inner256 8) p8 ∙ ap (λ v. [ v0, v1, v2, v3, v4, v5, v6, v7, v, e9, e10, e11, e12, e13, e14, e15 ]) (sym h8) in
+    let p10 : repeati 10 ws_next_inner256 E ≡ [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, e10, e11, e12, e13, e14, e15 ] =
+        ap (ws_next_inner256 9) p9 ∙ ap (λ v. [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v, e10, e11, e12, e13, e14, e15 ]) (sym h9) in
+    let p11 : repeati 11 ws_next_inner256 E ≡ [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, e11, e12, e13, e14, e15 ] =
+        ap (ws_next_inner256 10) p10 ∙ ap (λ v. [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v, e11, e12, e13, e14, e15 ]) (sym h10) in
+    let p12 : repeati 12 ws_next_inner256 E ≡ [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, e12, e13, e14, e15 ] =
+        ap (ws_next_inner256 11) p11 ∙ ap (λ v. [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v, e12, e13, e14, e15 ]) (sym h11) in
+    let p13 : repeati 13 ws_next_inner256 E ≡ [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, e13, e14, e15 ] =
+        ap (ws_next_inner256 12) p12 ∙ ap (λ v. [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v, e13, e14, e15 ]) (sym h12) in
+    let p14 : repeati 14 ws_next_inner256 E ≡ [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, e14, e15 ] =
+        ap (ws_next_inner256 13) p13 ∙ ap (λ v. [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v, e14, e15 ]) (sym h13) in
+    let p15 : repeati 15 ws_next_inner256 E ≡ [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, e15 ] =
+        ap (ws_next_inner256 14) p14 ∙ ap (λ v. [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v, e15 ]) (sym h14) in
+    let p16 : repeati 16 ws_next_inner256 E ≡ [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15 ] =
+        ap (ws_next_inner256 15) p15 ∙ ap (λ v. [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v ]) (sym h15) in
+    p16
+
+-- The first n of 16 rounds, with words 16j on of the constants and of a schedule.
+pub rounds-from : (w s : List ℕ) (j n : ℕ) → n ≤ 16 →
+    repeati n (λ i h. shuffle_core_pre (get_or (window256 k224_256 j) i 0) (get_or (window256 w j) i 0) h) (repeati (16 * j) (round256 w) s)
+      ≡ repeati (16 * j + n) (round256 w) s
+rounds-from w s j zero le = ap (λ n. repeati n (round256 w) s) (omega)
+rounds-from w s j (suc n) le =
+    let next : suc (16 * j + n) ≡ 16 * j + suc n = omega in
+    ap₂ (λ k v. shuffle_core_pre k v (repeati n (λ i h. shuffle_core_pre (get_or (window256 k224_256 j) i 0) (get_or (window256 w j) i 0) h) (repeati (16 * j) (round256 w) s)))
+        (at-window256 k224_256 j n (omega)) (at-window256 w j n (omega))
+      ∙ ap (round256 w (16 * j + n)) (rounds-from w s j n (omega))
+      ∙ ap (λ m. repeati m (round256 w) s) next
+
+pub rounds256-window : (w s : List ℕ) (j : ℕ) →
+    rounds256 (window256 k224_256 j) (window256 w j) (repeati (16 * j) (round256 w) s) ≡ repeati (16 * j + 16) (round256 w) s
+rounds256-window w s j = rounds-from w s j 16 (omega)

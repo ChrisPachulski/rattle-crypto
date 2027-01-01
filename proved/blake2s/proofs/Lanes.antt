@@ -1,0 +1,62 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Lanes ⦃this_target : ThisTarget⦄ where
+
+-- The functions of src/lanes.rt give the rows that specs/ says.
+
+from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+use Rattle.crypto_blake2s.crate.needs as needs
+from Rattle.crypto_blake2s.crate.proofs.Rows use add3-is, each-is, xor_rotate-is
+from Rattle.crypto_blake2s.specs use xor_rotate
+from native.List use length, replicate
+from std.List use List, zip_with
+from std.Path use ap, ap₂, ◌∙◌, ◌≡◌
+
+pub lanes-add-returns {𝓁} : needs.lanes-add-returns-goal {𝓁}
+lanes-add-returns known =
+    known.add.ensures.value
+      ∙ each-is (λ x y. (x + y) % 2 ^ 32) known.args.a known.args.b known.ranges.a-length known.ranges.b-length
+
+pub lanes-add3-returns {𝓁} : needs.lanes-add3-returns-goal {𝓁}
+lanes-add3-returns known =
+    known.add-2.ensures.value
+      ∙ ap (λ l. zip_with (λ x y. (x + y) % 2 ^ 32) l known.args.x) known.add.ensures.value
+      ∙ add3-is known.args.a known.args.b known.args.x known.ranges.a-length known.ranges.b-length known.ranges.x-length
+
+rotated : (n : ℕ) (a b x right low left high r : List ℕ) → 0 < n → n < 32 → length a ≡ 4 → length b ≡ 4
+    → x ≡ zip_with bit_xor a b
+    → right ≡ replicate 4 n
+    → low ≡ zip_with (λ x y. x / 2 ^ (y % 32)) x right
+    → left ≡ replicate 4 (32 - n)
+    → high ≡ zip_with (λ x y. x * 2 ^ (y % 32) % 2 ^ 32) x left
+    → r ≡ zip_with bit_xor low high
+    → r ≡ xor_rotate n a b
+rotated n a b x right low left high r some_turn part la lb is_x is_right is_low is_left is_high is =
+    is
+      ∙ ap₂ (zip_with bit_xor)
+          (is_low ∙ ap₂ (zip_with (λ x y. x / 2 ^ (y % 32))) is_x is_right)
+          (is_high ∙ ap₂ (zip_with (λ x y. x * 2 ^ (y % 32) % 2 ^ 32)) is_x is_left)
+      ∙ xor_rotate-is n a b some_turn part la lb
+
+pub lanes-xor_rotate16-returns {𝓁} : needs.lanes-xor_rotate16-returns-goal {𝓁}
+lanes-xor_rotate16-returns known =
+    rotated 16 known.args.a known.args.b _ _ _ _ _ _ omega omega known.ranges.a-length known.ranges.b-length
+      known.bitxor-x.ensures.value known.splat.ensures.value known.shr.ensures.value known.splat-2.ensures.value
+      known.shl.ensures.value known.bitxor.ensures.value
+
+pub lanes-xor_rotate12-returns {𝓁} : needs.lanes-xor_rotate12-returns-goal {𝓁}
+lanes-xor_rotate12-returns known =
+    rotated 12 known.args.a known.args.b _ _ _ _ _ _ omega omega known.ranges.a-length known.ranges.b-length
+      known.bitxor-x.ensures.value known.splat.ensures.value known.shr.ensures.value known.splat-2.ensures.value
+      known.shl.ensures.value known.bitxor.ensures.value
+
+pub lanes-xor_rotate8-returns {𝓁} : needs.lanes-xor_rotate8-returns-goal {𝓁}
+lanes-xor_rotate8-returns known =
+    rotated 8 known.args.a known.args.b _ _ _ _ _ _ omega omega known.ranges.a-length known.ranges.b-length
+      known.bitxor-x.ensures.value known.splat.ensures.value known.shr.ensures.value known.splat-2.ensures.value
+      known.shl.ensures.value known.bitxor.ensures.value
+
+pub lanes-xor_rotate7-returns {𝓁} : needs.lanes-xor_rotate7-returns-goal {𝓁}
+lanes-xor_rotate7-returns known =
+    rotated 7 known.args.a known.args.b _ _ _ _ _ _ omega omega known.ranges.a-length known.ranges.b-length
+      known.bitxor-x.ensures.value known.splat.ensures.value known.shr.ensures.value known.splat-2.ensures.value
+      known.shl.ensures.value known.bitxor.ensures.value

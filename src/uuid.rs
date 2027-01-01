@@ -3,7 +3,8 @@
 use std::fmt;
 use std::str::FromStr;
 
-use crate::hex::write_hex;
+use rattle_crypto_core::ids::uuid as core;
+
 use crate::rand::random;
 
 /// Why a text is no UUID. As in the `uuid` crate, only its message shows.
@@ -51,10 +52,7 @@ pub struct Simple(Uuid);
 impl Uuid {
     /// A random (version 4, RFC 4122 variant) UUID.
     pub fn new_v4() -> Uuid {
-        let mut bytes = random::<[u8; 16]>();
-        bytes[6] = (bytes[6] & 0x0f) | 0x40;
-        bytes[8] = (bytes[8] & 0x3f) | 0x80;
-        Uuid(bytes)
+        Uuid(core::with_version_4(random::<[u8; 16]>()))
     }
 
     pub const fn nil() -> Uuid {
@@ -89,66 +87,27 @@ impl Uuid {
     /// Reads 32 digits, or five hyphenated groups that may be in braces or
     /// follow `urn:uuid:`. Digits and prefix may be in either case.
     pub fn parse_str(input: &str) -> Result<Uuid, Error> {
-        let text = input.as_bytes();
-        if text.len() == 32 {
-            return match parse_digits(text, &[(0, 32)]) {
-                Some(bytes) => Ok(Uuid(bytes)),
-                None => Err(explain(input, false)),
-            };
+        if let Some(bytes) = core::parse(input.as_bytes()) {
+            return Ok(Uuid(bytes));
         }
-        let groups: &str = match text.len() {
-            36 => input,
-            38 if text[0] == b'{' && text[37] == b'}' => &input[1..37],
-            45 if has_urn_prefix(text) => &input[9..],
-            _ => return Err(explain(input, false)),
-        };
-        match parse_groups(groups.as_bytes()) {
-            Some(bytes) => Ok(Uuid(bytes)),
-            None => Err(explain(groups, true)),
+        // It is none. What follows only finds the error to give.
+        let text = input.as_bytes();
+        match text.len() {
+            36 => Err(explain(input, true)),
+            38 if text[0] == b'{' && text[37] == b'}' => Err(explain(&input[1..37], true)),
+            45 if has_urn_prefix(text) => Err(explain(&input[9..], true)),
+            _ => Err(explain(input, false)),
         }
     }
 
     fn write(&self, f: &mut fmt::Formatter<'_>, letter: u8) -> fmt::Result {
-        let mut text = [b'-'; 36];
-        for (from, to, at) in [
-            (0usize, 4usize, 0usize),
-            (4, 6, 9),
-            (6, 8, 14),
-            (8, 10, 19),
-            (10, 16, 24),
-        ] {
-            write_hex(&self.0[from..to], letter, &mut text[at..]);
-        }
+        let text = core::hyphenated(&self.0, letter == b'A');
         f.write_str(std::str::from_utf8(&text).unwrap_or(""))
     }
 }
 
 fn has_urn_prefix(text: &[u8]) -> bool {
     text.len() >= 9 && text[..9].eq_ignore_ascii_case(b"urn:uuid:")
-}
-
-fn parse_groups(text: &[u8]) -> Option<[u8; 16]> {
-    if text[8] != b'-' || text[13] != b'-' || text[18] != b'-' || text[23] != b'-' {
-        return None;
-    }
-    parse_digits(text, &[(0, 8), (9, 13), (14, 18), (19, 23), (24, 36)])
-}
-
-/// Reads the digits of all `ranges`, which hold 32 bytes.
-fn parse_digits(text: &[u8], ranges: &[(usize, usize)]) -> Option<[u8; 16]> {
-    let mut value: u128 = 0;
-    for &(from, to) in ranges {
-        for &c in text[from..to].iter() {
-            let digit = match c {
-                b'0'..=b'9' => c - b'0',
-                b'a'..=b'f' => c - b'a' + 10,
-                b'A'..=b'F' => c - b'A' + 10,
-                _ => return None,
-            };
-            value = (value << 4) | u128::from(digit);
-        }
-    }
-    Some(value.to_be_bytes())
 }
 
 /// Finds what is wrong with a text that didn't parse, in the `uuid` crate's
@@ -231,8 +190,7 @@ impl fmt::UpperHex for Uuid {
 
 impl fmt::Display for Simple {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut text = [0u8; 32];
-        write_hex(self.0.as_bytes(), b'a', &mut text);
+        let text = core::simple(self.0.as_bytes(), false);
         f.write_str(std::str::from_utf8(&text).unwrap_or(""))
     }
 }

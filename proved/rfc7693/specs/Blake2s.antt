@@ -1,0 +1,146 @@
+-- RFC 7693 (November 2015): BLAKE2s, with or without a key, with a digest of 1 to 32 bytes.
+--
+-- This is the definition that the contracts of //proved/blake2s cite. It is written from the
+-- RFC's text, function by function; section numbers are the RFC's. Words are natural numbers
+-- below 2^32, bytes are natural numbers below 256, and vectors are lists. Lengths and ranges
+-- are not in the types: each function gives the RFC's result on the inputs that the RFC allows.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.core.specs.Sequences.Slice.Nested use flattened, rows
+from native.Bool use eqb
+from native.List use drop, get_or, length, replicate, set, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], map, ◌++◌, ◌∷◌
+
+-- Section 2.3: x >>> n = (x >> n) ^ (x << (w - n)), with w = 32,
+-- x >> n = floor(x / 2**n) and x << n = (x * 2**n) mod 2**w.
+unfoldable pub rotr : (x n : ℕ) → ℕ
+rotr x n = bit_xor (x / 2 ^ n) (x * 2 ^ (32 - n) % 2 ^ 32)
+
+-- Section 2.6, with the values of appendix D.
+abbrev pub iv : List ℕ
+iv = [
+  0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+  0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+]
+
+-- Section 2.7.
+abbrev pub sigma : List (List ℕ)
+sigma = [
+  [ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 ],
+  [ 14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3 ],
+  [ 11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4 ],
+  [ 7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8 ],
+  [ 9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13 ],
+  [ 2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9 ],
+  [ 12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11 ],
+  [ 13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10 ],
+  [ 6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5 ],
+  [ 10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0 ]
+]
+
+-- Section 3.1: the mixing function G, with the rotations (R1, R2, R3, R4) = (16, 12, 8, 7) that
+-- section 2.1 gives for BLAKE2s. Each line is the RFC's, in its order.
+unfoldable pub G : (v : List ℕ) (a b c d x y : ℕ) → List ℕ
+G v a b c d x y =
+  let v = set v a ((get_or v a 0 + get_or v b 0 + x) % 2 ^ 32) in
+  let v = set v d (rotr (bit_xor (get_or v d 0) (get_or v a 0)) 16) in
+  let v = set v c ((get_or v c 0 + get_or v d 0) % 2 ^ 32) in
+  let v = set v b (rotr (bit_xor (get_or v b 0) (get_or v c 0)) 12) in
+  let v = set v a ((get_or v a 0 + get_or v b 0 + y) % 2 ^ 32) in
+  let v = set v d (rotr (bit_xor (get_or v d 0) (get_or v a 0)) 8) in
+  let v = set v c ((get_or v c 0 + get_or v d 0) % 2 ^ 32) in
+  set v b (rotr (bit_xor (get_or v b 0) (get_or v c 0)) 7)
+
+-- Section 3.2: the body of F's loop, with s the row of SIGMA for the round.
+unfoldable pub round : (m s v : List ℕ) → List ℕ
+round m s v =
+  let w : ℕ → ℕ = λ j. get_or m (get_or s j 0) 0 in
+  let v = G v 0 4 8 12 (w 0) (w 1) in
+  let v = G v 1 5 9 13 (w 2) (w 3) in
+  let v = G v 2 6 10 14 (w 4) (w 5) in
+  let v = G v 3 7 11 15 (w 6) (w 7) in
+  let v = G v 0 5 10 15 (w 8) (w 9) in
+  let v = G v 1 6 11 12 (w 10) (w 11) in
+  let v = G v 2 7 8 13 (w 12) (w 13) in
+  G v 3 4 9 14 (w 14) (w 15)
+
+-- v after the rounds 0 to count - 1.
+unfoldable pub rounds : (m v : List ℕ) (count : ℕ) → List ℕ
+rounds m v zero = v
+rounds m v (suc i) = round m (get_or sigma (i % 10) []) (rounds m v i)
+
+-- v before the first round. The offset t is a number of 2w = 64 bits, of which v[12] takes
+-- t mod 2**w and v[13] takes t >> w; a t of 2**64 or more, which the RFC rules out, loses its
+-- higher bits.
+unfoldable pub initial : (h : List ℕ) (t : ℕ) (f : Bool) → List ℕ
+initial h t f =
+  let v = h ++ iv in
+  let v = set v 12 (bit_xor (get_or v 12 0) (t % 2 ^ 32)) in
+  let v = set v 13 (bit_xor (get_or v 13 0) (t / 2 ^ 32 % 2 ^ 32)) in
+  cond f (set v 14 (bit_xor (get_or v 14 0) 0xffffffff)) v
+
+-- The last loop of F: h[i] := h[i] ^ v[i] ^ v[i + 8].
+unfoldable pub folded : (h v : List ℕ) → List ℕ
+folded h v =
+  map (λ i. bit_xor (bit_xor (get_or h i 0) (get_or v i 0)) (get_or v (i + 8) 0)) [ 0, 1, 2, 3, 4, 5, 6, 7 ]
+
+-- Section 3.2: the compression function F, with r = 10 rounds.
+unfoldable pub F : (h m : List ℕ) (t : ℕ) (f : Bool) → List ℕ
+F h m t f = folded h (rounds m (initial h t f) 10)
+
+-- Section 2.4: the sixteen words of a block of bb = 64 bytes, each of 4 bytes, the lowest first.
+unfoldable pub words : (block : List ℕ) → List ℕ
+words block = map of_little_endian (rows 4 16 block)
+
+-- Section 3.3: ceil(n / bb).
+abbrev pub blocks_in : ℕ → ℕ
+blocks_in n = (n + 63) / 64
+
+-- Bytes with zeros after them up to a whole number of blocks.
+unfoldable pub padded : List ℕ → List ℕ
+padded bytes = bytes ++ replicate (64 * blocks_in (length bytes) - length bytes) 0
+
+-- dd = ceil(kk / bb) + ceil(ll / bb), but 1 if kk = 0 and ll = 0.
+unfoldable pub block_count : (kk ll : ℕ) → ℕ
+block_count kk ll = cond (eqb (kk + ll) 0) 1 (blocks_in kk + blocks_in ll)
+
+-- The blocks d[0..dd-1], end to end: the padded key, if there is one, and the padded message. If
+-- both are empty, d[0] consists of all zeros.
+unfoldable pub data_blocks : (key message : List ℕ) → List ℕ
+data_blocks key message =
+  cond (eqb (length key + length message) 0) (replicate 64 0) (padded key ++ padded message)
+
+-- The words of d[i].
+unfoldable pub block_at : (d : List ℕ) (i : ℕ) → List ℕ
+block_at d i = words (take 64 (drop (64 * i) d))
+
+-- FOR i = 0 TO count - 1 DO h := F( h, d[i], (i + 1) * bb, FALSE ).
+unfoldable pub over_blocks : (count : ℕ) (h d : List ℕ) → List ℕ
+over_blocks zero h d = h
+over_blocks (suc i) h d = F (over_blocks i h d) (block_at d i) ((i + 1) * 64) false
+
+-- Sections 2.5 and 3.3: IV with h[0] := h[0] ^ 0x01010000 ^ (kk << 8) ^ nn.
+unfoldable pub first_state : (kk nn : ℕ) → List ℕ
+first_state kk nn =
+  set iv 0 (bit_xor (bit_xor (bit_xor (get_or iv 0 0) 0x01010000) (kk * 2 ^ 8)) nn)
+
+-- The first nn bytes of the words of h, the lowest byte of each word first.
+unfoldable pub first_bytes : (nn : ℕ) (h : List ℕ) → List ℕ
+first_bytes nn h = take nn (flattened (map (little_endian 4) h))
+
+-- Section 3.3: the digest of nn bytes of a message of ll bytes under a key of kk bytes, for
+-- 1 <= nn <= 32, 0 <= kk <= 32 and 0 <= ll < 2**64. An empty key means no key.
+unfoldable pub blake2s : (nn : ℕ) (key message : List ℕ) → List ℕ
+blake2s nn key message =
+  let kk = length key in
+  let ll = length message in
+  let d = data_blocks key message in
+  let before_last = block_count kk ll - 1 in
+  let h = over_blocks before_last (first_state kk nn) d in
+  first_bytes nn (F h (block_at d before_last) (cond (eqb kk 0) ll (ll + 64)) true)
+
+-- BLAKE2s-256 without a key (section 4's id-blake2s256).
+unfoldable pub blake2s256 : (message : List ℕ) → List ℕ
+blake2s256 message = blake2s 32 [] message

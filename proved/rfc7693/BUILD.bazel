@@ -1,0 +1,9 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# RFC 7693's BLAKE2s in AnTT (specs/), which the contracts of //proved/blake2s cite, with its
+# known answers and facts about it (lemmas/). It has no code.
+rattle_library(
+    name = "crypto_rfc7693",
+    visibility = ["//visibility:public"],
+    deps = ["@rattle//library/std"],
+)

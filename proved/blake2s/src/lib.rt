@@ -1,0 +1,13 @@
+//! BLAKE2s without a key (RFC 7693), proved to compute the definition in `//proved/rfc7693`.
+//!
+//! No branch and no memory index depends on a byte of the message, as far as this source shows.
+//! Nothing is proved about timing.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod compress;
+mod hash;
+mod lanes;
+
+pub use hash::{blake2s256, Blake2s};

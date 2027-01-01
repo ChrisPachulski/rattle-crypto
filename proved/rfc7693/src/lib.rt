@@ -1,0 +1,4 @@
+//! RFC 7693: BLAKE2s, as a definition in AnTT. This crate has no code.
+
+#![targets("x86_64-linux")]
+#![total]

@@ -1,0 +1,8 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# Base64 (RFC 4648), proved to compute the definitions in specs/.
+rattle_library(
+    name = "crypto_base64",
+    visibility = ["//visibility:public"],
+    deps = ["@rattle//library/std"],
+)

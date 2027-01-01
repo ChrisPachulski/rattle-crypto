@@ -1,0 +1,233 @@
+-- The computations of specs/Words.antt on a word of eight bytes are the same computations on each
+-- byte, and on a byte they are RFC 4648's tables.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.Bits use bit_or-lt-two-pow, bit_xor-lt-two-pow
+from native.Bool use of_all_below
+from std.Path use ap, subst, ◌∙◌
+from std.Path use sym as flip
+from Rattle.crypto_base64.specs.Rfc4648 use sym, val
+from Rattle.crypto_base64.specs.Words use ONES, fill, range, reach, symbols, values, wrongs
+from Rattle.crypto_base64.specs.Lemmas.Lanes use
+    Below, Eight, Holds, Marks, Under, const-under, fill-under, holds-add, holds-and, holds-const,
+    holds-fill, holds-low, holds-or, holds-range, holds-reach, holds-sub, holds-sum, holds-xor, lanes, low-under,
+    marks-range, marks-reach, marks-top, marks-under, or-under, rem-under, widen
+
+-- ---- Decoding
+
+abbrev low : ℕ → ℕ
+low t = bit_and t (127 * 1)
+
+-- One range of characters, as a mark and as the step from a character to its value.
+mark : (l : List ℕ) → Eight 256 l → (x : ℕ) → Holds l (λ c. c) x → (a b : ℕ) → a ≤ 128 → b ≤ 128
+    → Holds l (λ c. range 1 (2 ^ 8) (low c) a b) (range ONES (2 ^ 64) (bit_and x (127 * ONES)) a b)
+mark l e x p a b ha hb = holds-range 256 l e low (low-under 256) a b ha hb _ (holds-low l e x p)
+
+step : (l : List ℕ) → Eight 256 l → (x : ℕ) → Holds l (λ c. c) x → (a b k : ℕ) → a ≤ 128 → b ≤ 128 → k < 64
+    → Holds l (λ c. fill 1 (2 ^ 8) (range 1 (2 ^ 8) (low c) a b) k)
+        (fill ONES (2 ^ 64) (range ONES (2 ^ 64) (bit_and x (127 * ONES)) a b) k)
+step l e x p a b k ha hb hk =
+    holds-fill 256 l e (λ c. range 1 (2 ^ 8) (low c) a b) (marks-range 256 low a b) k omega _ (mark l e x p a b ha hb)
+
+-- Five numbers joined by `|`.
+abbrev five : (v w x y z : ℕ) → ℕ
+five v w x y z = bit_or (bit_or (bit_or (bit_or v w) x) y) z
+
+five-under : (n j : ℕ) (q r s t u : ℕ → ℕ) → Under n (2 ^ j) q → Under n (2 ^ j) r → Under n (2 ^ j) s
+    → Under n (2 ^ j) t → Under n (2 ^ j) u → Under n (2 ^ j) (λ c. five (q c) (r c) (s c) (t c) (u c))
+five-under n j q r s t u hq hr hs ht hu =
+    or-under n j _ u (or-under n j _ t (or-under n j _ s (or-under n j q r hq hr) hs) ht) hu
+
+holds-five : (l : List ℕ) → Eight 256 l → (q r s t u : ℕ → ℕ)
+    → Under 256 256 q → Under 256 256 r → Under 256 256 s → Under 256 256 t → Under 256 256 u
+    → (v w x y z : ℕ) → Holds l q v → Holds l r w → Holds l s x → Holds l t y → Holds l u z
+    → Holds l (λ c. five (q c) (r c) (s c) (t c) (u c)) (five v w x y z)
+holds-five l e q r s t u hq hr hs ht hu v w x y z pq pr ps pt pu =
+    let u2 = or-under 256 8 q r hq hr in
+    let u3 = or-under 256 8 _ s u2 hs in
+    let u4 = or-under 256 8 _ t u3 ht in
+    holds-or 256 l e _ u u4 hu _ _
+      (holds-or 256 l e _ t u3 ht _ _
+        (holds-or 256 l e _ s u2 hs _ _ (holds-or 256 l e q r hq hr _ _ pq pr) ps) pt) pu
+
+abbrev marked : (a b : ℕ) → ℕ → ℕ
+marked a b c = range 1 (2 ^ 8) (low c) a b
+
+abbrev stepped : (a b k : ℕ) → ℕ → ℕ
+stepped a b k c = fill 1 (2 ^ 8) (marked a b c) k
+
+marked-under : (a b : ℕ) → Under 256 256 (marked a b)
+marked-under a b = marks-under 256 _ (marks-range 256 low a b)
+
+stepped-under : (a b k : ℕ) → k < 64 → Under 256 64 (stepped a b k)
+stepped-under a b k h = fill-under 256 (marked a b) k h
+
+stepped-wide : (a b k : ℕ) → k < 64 → Under 256 256 (stepped a b k)
+stepped-wide a b k h = widen 256 (stepped a b k) 64 256 omega (stepped-under a b k h)
+
+-- The values, for any two last symbols.
+values-any : (l : List ℕ) → Eight 256 l → (x : ℕ) → Holds l (λ c. c) x
+    → (a b k c d j : ℕ) → a ≤ 128 → b ≤ 128 → k < 64 → c ≤ 128 → d ≤ 128 → j < 64
+    → Holds l
+        (λ t. bit_and ((low t + five (stepped 63 37 63 t) (stepped 31 5 57 t) (stepped 80 70 4 t) (stepped a b k t)
+            (stepped c d j t)) % 2 ^ 8) (63 * 1))
+        (let s = bit_and x (127 * ONES) in
+         bit_and ((s + five
+            (fill ONES (2 ^ 64) (range ONES (2 ^ 64) s 63 37) 63)
+            (fill ONES (2 ^ 64) (range ONES (2 ^ 64) s 31 5) 57)
+            (fill ONES (2 ^ 64) (range ONES (2 ^ 64) s 80 70) 4)
+            (fill ONES (2 ^ 64) (range ONES (2 ^ 64) s a b) k)
+            (fill ONES (2 ^ 64) (range ONES (2 ^ 64) s c d) j)) % 2 ^ 64) (63 * ONES))
+values-any l e x p a b k c d j ha hb hk hc hd hj =
+    let f = λ (t : ℕ). five (stepped 63 37 63 t) (stepped 31 5 57 t) (stepped 80 70 4 t) (stepped a b k t) (stepped c d j t) in
+    let small : Under 256 64 f = five-under 256 6 (stepped 63 37 63) (stepped 31 5 57) (stepped 80 70 4) (stepped a b k) (stepped c d j)
+          (stepped-under 63 37 63 omega) (stepped-under 31 5 57 omega) (stepped-under 80 70 4 omega)
+          (stepped-under a b k hk) (stepped-under c d j hj) in
+    let sum : Under 256 256 (λ t. low t + f t) =
+          λ t ht. let one : low t < 128 = low-under 256 t ht in let two : f t < 64 = small t ht in omega in
+    holds-and 256 l e (λ t. (low t + f t) % 2 ^ 8) (λ _. 63 * 1) (rem-under 256 _) (const-under 256 63 omega) _ _
+      (holds-add 256 l e low f sum _ _ (holds-low l e x p)
+        (holds-five l e (stepped 63 37 63) (stepped 31 5 57) (stepped 80 70 4) (stepped a b k) (stepped c d j)
+          (stepped-wide 63 37 63 omega) (stepped-wide 31 5 57 omega) (stepped-wide 80 70 4 omega)
+          (stepped-wide a b k hk) (stepped-wide c d j hj) _ _ _ _ _
+          (step l e x p 63 37 63 omega omega omega) (step l e x p 31 5 57 omega omega omega)
+          (step l e x p 80 70 4 omega omega omega) (step l e x p a b k ha hb hk) (step l e x p c d j hc hd hj)))
+      (holds-const 256 63 l e)
+
+wrongs-any : (l : List ℕ) → Eight 256 l → (x : ℕ) → Holds l (λ c. c) x
+    → (a b c d : ℕ) → a ≤ 128 → b ≤ 128 → c ≤ 128 → d ≤ 128
+    → Holds l
+        (λ t. bit_or (bit_and t (128 * 1)) (bit_xor
+            (five (marked 63 37 t) (marked 31 5 t) (marked 80 70 t) (marked a b t) (marked c d t)) (128 * 1)))
+        (let s = bit_and x (127 * ONES) in
+         bit_or (bit_and x (128 * ONES)) (bit_xor (five
+            (range ONES (2 ^ 64) s 63 37) (range ONES (2 ^ 64) s 31 5) (range ONES (2 ^ 64) s 80 70)
+            (range ONES (2 ^ 64) s a b) (range ONES (2 ^ 64) s c d)) (128 * ONES)))
+wrongs-any l e x p a b c d ha hb hc hd =
+    let f = λ (t : ℕ). five (marked 63 37 t) (marked 31 5 t) (marked 80 70 t) (marked a b t) (marked c d t) in
+    let uf : Under 256 256 f = five-under 256 8 (marked 63 37) (marked 31 5) (marked 80 70) (marked a b) (marked c d)
+          (marked-under 63 37) (marked-under 31 5) (marked-under 80 70) (marked-under a b) (marked-under c d) in
+    let c128 : Under 256 256 (λ _. 128 * 1) = const-under 256 128 omega in
+    let top : Under 256 256 (λ t. bit_and t (128 * 1)) = marks-under 256 _ (marks-top 256) in
+    holds-or 256 l e (λ t. bit_and t (128 * 1)) (λ t. bit_xor (f t) (128 * 1)) top
+      (λ t ht. bit_xor-lt-two-pow 8 _ _ (uf t ht) omega) _ _
+      (holds-and 256 l e (λ t. t) (λ _. 128 * 1) (λ t h. h) c128 _ _ p (holds-const 256 128 l e))
+      (holds-xor 256 l e f (λ _. 128 * 1) uf c128 _ _
+        (holds-five l e (marked 63 37) (marked 31 5) (marked 80 70) (marked a b) (marked c d)
+          (marked-under 63 37) (marked-under 31 5) (marked-under 80 70) (marked-under a b) (marked-under c d) _ _ _ _ _
+          (mark l e x p 63 37 omega omega) (mark l e x p 31 5 omega omega) (mark l e x p 80 70 omega omega)
+          (mark l e x p a b ha hb) (mark l e x p c d hc hd))
+        (holds-const 256 128 l e))
+
+pub values-lanes : (url : Bool) (l : List ℕ) → Eight 256 l → (x : ℕ) → Holds l (λ c. c) x
+    → Holds l (values url 1 (2 ^ 8)) (values url ONES (2 ^ 64) x)
+unfolding values
+values-lanes true l e x p = values-any l e x p 83 82 17 33 32 32 omega omega omega omega omega omega
+values-lanes false l e x p = values-any l e x p 85 84 19 81 80 16 omega omega omega omega omega omega
+
+pub wrongs-lanes : (url : Bool) (l : List ℕ) → Eight 256 l → (x : ℕ) → Holds l (λ c. c) x
+    → Holds l (wrongs url 1 (2 ^ 8)) (wrongs url ONES (2 ^ 64) x)
+unfolding wrongs
+wrongs-lanes true l e x p = wrongs-any l e x p 83 82 33 32 omega omega omega omega
+wrongs-lanes false l e x p = wrongs-any l e x p 85 84 81 80 omega omega omega omega
+
+-- What a byte's value and mark say of Table 1 and Table 2.
+agrees : Bool → ℕ → Bool
+agrees url c = elim (val url c) [
+    None ↦ not (eqb (wrongs url 1 (2 ^ 8) c) 0)
+  | Some v ↦ eqb (wrongs url 1 (2 ^ 8) c) 0 && eqb (values url 1 (2 ^ 8) c) v
+  ]
+
+agrees-all : (url : Bool) (c : ℕ) → c < 256 → agrees url c ≡ true
+unfolding agrees values wrongs
+agrees-all true = of_all_below 256 (agrees true) refl
+agrees-all false = of_all_below 256 (agrees false) refl
+
+pub val-of : (url : Bool) (c : ℕ) → c < 256
+    → ((wrongs url 1 (2 ^ 8) c ≡ 0) × (val url c ≡ Some (values url 1 (2 ^ 8) c)))
+      ⊎ ((wrongs url 1 (2 ^ 8) c ≢ 0) × (val url c ≡ None))
+unfolding agrees
+val-of url c h = go (val url c) refl (agrees-all url c h)
+  where
+    go : (o : Option ℕ) → val url c ≡ o
+        → elim o [
+            None ↦ not (eqb (wrongs url 1 (2 ^ 8) c) 0)
+          | Some v ↦ eqb (wrongs url 1 (2 ^ 8) c) 0 && eqb (values url 1 (2 ^ 8) c) v
+          ] ≡ true
+        → ((wrongs url 1 (2 ^ 8) c ≡ 0) × (val url c ≡ Some (values url 1 (2 ^ 8) c)))
+          ⊎ ((wrongs url 1 (2 ^ 8) c ≢ 0) × (val url c ≡ None))
+    go None p q = inr (grind, p)
+    go (Some v) p q = inl (grind, p ∙ ap Some grind)
+
+-- ---- Encoding
+
+symbols-any : (l : List ℕ) → Eight 64 l → (x : ℕ) → Holds l (λ c. c) x → (k j : ℕ) → k < 50 → j < 16
+    → (let add = λ (e m y a i : ℕ). fill e m (reach e m y a) i in
+       let all = λ (e m y : ℕ). (((((y + 65 * e) % m + add e m y 102 6) % m + add e m y 65 k) % m
+              + m - add e m y 76 75) % m + m - add e m y 66 j) % m in
+       ((v : ℕ) → v < 64 → ((v + 65 + add 1 (2 ^ 8) v 102 6 + add 1 (2 ^ 8) v 65 k < 256)
+            × (add 1 (2 ^ 8) v 76 75 ≤ v + 65) × (add 1 (2 ^ 8) v 66 j + add 1 (2 ^ 8) v 76 75 ≤ v + 65)))
+       → Holds l (all 1 (2 ^ 8)) (all ONES (2 ^ 64) x))
+symbols-any l e x p k j hk hj side =
+    let add = λ (a i v : ℕ). fill 1 (2 ^ 8) (reach 1 (2 ^ 8) v a) i in
+    let id-under : Under 64 128 (λ c. c) = λ c h. omega in
+    let piece : (a i : ℕ) → a ≤ 128 → i < 256 → Holds l (add a i) (fill ONES (2 ^ 64) (reach ONES (2 ^ 64) x a) i) =
+          λ a i ha hi. holds-fill 64 l e (λ c. reach 1 (2 ^ 8) c a) (marks-reach 64 (λ c. c) a) i hi _
+            (holds-reach 64 l e (λ c. c) id-under a ha x p) in
+    let f0 = λ (v : ℕ). (v + 65 * 1) % 2 ^ 8 in
+    let f1 = λ (v : ℕ). (f0 v + add 102 6 v) % 2 ^ 8 in
+    let f2 = λ (v : ℕ). (f1 v + add 65 k v) % 2 ^ 8 in
+    let f3 = λ (v : ℕ). (f2 v + 2 ^ 8 - add 76 75 v) % 2 ^ 8 in
+    let r1 : Under 64 256 (λ v. f0 v + add 102 6 v) = λ v h. let s = side v h in omega in
+    let r2 : Under 64 256 (λ v. f1 v + add 65 k v) = λ v h. let s = side v h in omega in
+    let r3 : (v : ℕ) → v < 64 → add 76 75 v ≤ f2 v = λ v h. let s = side v h in omega in
+    let r4 : (v : ℕ) → v < 64 → add 66 j v ≤ f3 v = λ v h. let s = side v h in omega in
+    holds-sub 64 l e f3 (add 66 j) (rem-under 64 _) r4 _ _
+      (holds-sub 64 l e f2 (add 76 75) (rem-under 64 _) r3 _ _
+        (holds-add 64 l e f1 (add 65 k) r2 _ _
+          (holds-add 64 l e f0 (add 102 6) r1 _ _
+            (holds-sum 64 l e (λ c. c) id-under 65 omega x p) (piece 102 6 omega omega))
+          (piece 65 k omega omega))
+        (piece 76 75 omega omega))
+      (piece 66 j omega omega)
+
+side-ok : (k j v : ℕ) → Bool
+side-ok k j v =
+    let add = λ (a i : ℕ). fill 1 (2 ^ 8) (reach 1 (2 ^ 8) v a) i in
+    ltb (v + 65 + add 102 6 + add 65 k) 256 && (leb (add 76 75) (v + 65) && leb (add 66 j + add 76 75) (v + 65))
+
+side-of : (k j v : ℕ) → side-ok k j v ≡ true
+    → (let add = λ (a i : ℕ). fill 1 (2 ^ 8) (reach 1 (2 ^ 8) v a) i in
+       (v + 65 + add 102 6 + add 65 k < 256) × (add 76 75 ≤ v + 65) × (add 66 j + add 76 75 ≤ v + 65))
+unfolding side-ok
+side-of k j v h = grind
+
+side-url : (v : ℕ) → v < 64 → side-ok 49 13 v ≡ true
+unfolding side-ok
+side-url = of_all_below 64 (side-ok 49 13) refl
+
+side-std : (v : ℕ) → v < 64 → side-ok 3 15 v ≡ true
+unfolding side-ok
+side-std = of_all_below 64 (side-ok 3 15) refl
+
+pub symbols-lanes : (url : Bool) (l : List ℕ) → Eight 64 l → (x : ℕ) → Holds l (λ c. c) x
+    → Holds l (symbols url 1 (2 ^ 8)) (symbols url ONES (2 ^ 64) x)
+unfolding symbols
+symbols-lanes true l e x p = symbols-any l e x p 49 13 omega omega (λ v h. side-of 49 13 v (side-url v h))
+symbols-lanes false l e x p = symbols-any l e x p 3 15 omega omega (λ v h. side-of 3 15 v (side-std v h))
+
+sym-url : (v : ℕ) → v < 64 → eqb (symbols true 1 (2 ^ 8) v) (sym true v) ≡ true
+unfolding symbols
+sym-url = of_all_below 64 (λ v. eqb (symbols true 1 (2 ^ 8) v) (sym true v)) refl
+
+sym-std : (v : ℕ) → v < 64 → eqb (symbols false 1 (2 ^ 8) v) (sym false v) ≡ true
+unfolding symbols
+sym-std = of_all_below 64 (λ v. eqb (symbols false 1 (2 ^ 8) v) (sym false v)) refl
+
+pub sym-of : (url : Bool) (v : ℕ) → v < 64 → symbols url 1 (2 ^ 8) v ≡ sym url v
+sym-of true v h = let t = sym-url v h in grind
+sym-of false v h = let t = sym-std v h in grind

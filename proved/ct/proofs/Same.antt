@@ -1,0 +1,39 @@
+-- Equality of two lists, one element further: lemmas that cite no goal.
+
+from Prim.Native.Nat use bit_or, bit_xor, min, suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from native.Bits use bit_or-eq-zero_iff, bit_xor-eq-zero_iff
+from native.Bool use eqb
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-take, length, take, take-suc, take-take, take_of_length-le
+from RattleGenerated.Prelude use Some, ◌↔◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- What `xs[i]` read is `get_or xs i 0`.
+pub get-of : (l : List ℕ) (i v : ℕ) → get_elem? l i ≡ Some v → get_or l i 0 ≡ v
+get-of l i v e = cc (e, get_elem?-eq-get_or l 0 (at_bound l i e))
+
+pub same-step : (a b : List ℕ) (i x y d : ℕ) → i < length a → i < length b → get_or a i 0 ≡ x → get_or b i 0 ≡ y →
+    (d ≡ 0) ↔ (take i a ≡ take i b) → (bit_or d (bit_xor x y) ≡ 0) ↔ (take (suc i) a ≡ take (suc i) b)
+same-step a b i x y d la lb ea eb ih =
+    ( (λ z.
+        let both = (bit_or-eq-zero_iff d (bit_xor x y)).0 z in
+        let xy : get_or a i 0 ≡ get_or b i 0 = ea ∙ (bit_xor-eq-zero_iff x y).0 both.1 ∙ sym eb in
+        take-suc a i 0 la ∙ ap₂ (λ l v. l ++ [ v ]) (ih.0 both.0) xy ∙ sym (take-suc b i 0 lb))
+    , (λ e.
+        let m : min i (suc i) ≡ i = omega in
+        let front : take i a ≡ take i b =
+            sym (take-take i (suc i) a ∙ ap (λ k. take k a) m) ∙ ap (take i) e ∙ take-take i (suc i) b ∙ ap (λ k. take k b) m in
+        let last : get_or a i 0 ≡ get_or b i 0 =
+            sym (get_or-take (suc i) a i 0 (omega)) ∙ ap (λ l. get_or l i 0) e ∙ get_or-take (suc i) b i 0 (omega) in
+        (bit_or-eq-zero_iff d (bit_xor x y)).1 (ih.1 front, (bit_xor-eq-zero_iff x y).1 (sym ea ∙ last ∙ eb))) )
+
+-- At the end.
+pub same-all : (a b : List ℕ) (i d : ℕ) → length a ≤ i → length b ≤ i → (d ≡ 0) ↔ (take i a ≡ take i b) →
+    (◌≡◌ {A = ℕ} (cond (eqb d 0) 1 0) 1) ↔ (a ≡ b)
+same-all a b i d la lb ih =
+    let ta = take_of_length-le a {i = i} la in
+    let tb = take_of_length-le b {i = i} lb in
+    let flag : (◌≡◌ {A = ℕ} (cond (eqb d 0) 1 0) 1) ↔ (d ≡ 0) = grind in
+    ( (λ e. sym ta ∙ ih.0 (flag.0 e) ∙ tb), (λ e. flag.1 (ih.1 (ta ∙ e ∙ sym tb))) )

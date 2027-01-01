@@ -1,0 +1,155 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Uuid ⦃this_target : ThisTarget⦄ where
+
+-- UUIDs: src/uuid.rt.
+
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use with_elements
+use Rattle.crypto_ids.crate.needs as needs
+from Rattle.crypto_ids.crate.proofs.Texts use
+    brace_stays, braced, end_brace_stays, forms, hyphen_stays, hyphens, inside, last_brace, length-hyphenated, mapped,
+    read, spelled-is
+from Rattle.crypto_ids.specs use hex, hyphenated, lower, lower_byte, urn
+from native.List use drop, drop_of_length-le, get_or, length, length-replicate, map-drop, map-take, replicate, take, take_of_length-le
+from std.Bool use false
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub uuid-simple-returns {𝓁} : needs.uuid-simple-returns-goal {𝓁}
+uuid-simple-returns known =
+    let id = known.args.id.now in
+    let digits = hex known.args.upper id in
+    let len = known.ranges.id-length in
+    let fits = known.write_hex-_fits.ensures.fits.1 (omega (len, length-replicate {A = ℕ} 32 0)) in
+    let none : drop (2 * length id) (replicate 32 0) ≡ [] =
+      drop_of_length-le (replicate 32 0) {i = 2 * length id} (omega (len, length-replicate {A = ℕ} 32 0)) in
+    known.write_hex-_fits.ensures.digits fits ∙ ap (λ l. digits ++ l) none ∙ append-nil digits
+
+pub uuid-parse-returns-then-len-eq32-clause-every {𝓁} : needs.uuid-parse-returns-then-len-eq32-clause-every-goal {𝓁}
+uuid-parse-returns-then-len-eq32-clause-every known id bytes stands =
+    let t = known.args.text.now in
+    let len : length t ≡ 32 = omega (known.len.ensures.value, known.if-len-eq32.is) in
+    let got = rw known.in_ok-digits.is at known.split_first_chunk-digits.ensures.value in
+    let whole : known.in_ok-digits.field-0.0.now ≡ t = got.1.0 ∙ take_of_length-le t {i = 32} (omega len) in
+    elim (forms t id bytes.0 stands) [
+    | inl way ↦ known.read_hex32.ensures.every id bytes (ap lower whole ∙ way.1)
+    | inr (inl way) ↦ absurd (omega (len, way.0))
+    | inr (inr (inl way)) ↦ absurd (omega (len, way.0))
+    | inr (inr (inr way)) ↦ absurd (omega (len, way.0))
+    ]
+
+pub uuid-parse-returns-then-len-eq36-clause-every {𝓁} : needs.uuid-parse-returns-then-len-eq36-clause-every-goal {𝓁}
+uuid-parse-returns-then-len-eq36-clause-every known id bytes stands =
+    let t = known.args.text.now in
+    let len : length t ≡ 36 = omega (known.len-2.ensures.value, known.if-len-eq36.is) in
+    elim (forms t id bytes.0 stands) [
+    | inl way ↦ absurd (omega (len, way.0))
+    | inr (inl way) ↦ known.parse_groups.ensures.every id bytes way.1
+    | inr (inr (inl way)) ↦ absurd (omega (len, way.0))
+    | inr (inr (inr way)) ↦ absurd (omega (len, way.0))
+    ]
+
+pub uuid-parse-returns-then-text-eq125-clause-found {𝓁} : needs.uuid-parse-returns-then-text-eq125-clause-found-goal {𝓁}
+uuid-parse-returns-then-text-eq125-clause-found known id is =
+    let t = known.args.text.now in
+    let len : length t ≡ 38 = omega (known.len-3.ensures.value, known.if-len-eq38.is) in
+    let between : known.index.result.now ≡ drop 1 (take 37 t) = grind_qf in
+    inr (inr (inl (braced t (hyphenated false id) len
+      (rw known.if-text-eq123.is at known.element-text.is)
+      (rw known.if-text-eq125.is at known.element-text-2.is)
+      (ap lower (sym between) ∙ known.parse_groups-then-text-eq125.ensures.found id is))))
+
+pub uuid-parse-returns-then-text-eq125-clause-every {𝓁} : needs.uuid-parse-returns-then-text-eq125-clause-every-goal {𝓁}
+uuid-parse-returns-then-text-eq125-clause-every known id bytes stands =
+    let t = known.args.text.now in
+    let len : length t ≡ 38 = omega (known.len-3.ensures.value, known.if-len-eq38.is) in
+    let between : known.index.result.now ≡ drop 1 (take 37 t) = grind_qf in
+    elim (forms t id bytes.0 stands) [
+    | inl way ↦ absurd (omega (len, way.0))
+    | inr (inl way) ↦ absurd (omega (len, way.0))
+    | inr (inr (inl way)) ↦ known.parse_groups-then-text-eq125.ensures.every id bytes
+        (ap lower between ∙ inside t (hyphenated false id) (length-hyphenated id bytes.0) way.1)
+    | inr (inr (inr way)) ↦ absurd (omega (len, way.0))
+    ]
+
+pub uuid-parse-returns-then-len-eq38-clause-every {𝓁} : needs.uuid-parse-returns-then-len-eq38-clause-every-goal {𝓁}
+uuid-parse-returns-then-len-eq38-clause-every known id bytes stands =
+    let t = known.args.text.now in
+    let len : length t ≡ 38 = omega (known.len-3.ensures.value, known.if-len-eq38.is) in
+    elim (forms t id bytes.0 stands) [
+    | inl way ↦ absurd (omega (len, way.0))
+    | inr (inl way) ↦ absurd (omega (len, way.0))
+    | inr (inr (inl way)) ↦ absurd (elim known.not-then-text-eq123.branch [
+      | inl no_open ↦ no_open.if-text-eq123.is (brace_stays _
+          (sym (mapped lower_byte t 0 _ known.element-text.is) ∙ ap (λ l. get_or l 0 0) way.1))
+      | inr no_end ↦ no_end.if-text-eq125.is (end_brace_stays _
+          (sym (mapped lower_byte t 37 _ no_end.element-text-2.is) ∙ ap (λ l. get_or l 37 0) way.1
+            ∙ last_brace (hyphenated false id) (length-hyphenated id bytes.0)))
+      ])
+    | inr (inr (inr way)) ↦ absurd (omega (len, way.0))
+    ]
+
+pub uuid-parse-returns-then-is_prefix-clause-every {𝓁} : needs.uuid-parse-returns-then-is_prefix-clause-every-goal {𝓁}
+uuid-parse-returns-then-is_prefix-clause-every known id bytes stands =
+    let t = known.args.text.now in
+    let len : length t ≡ 45 = omega (known.len-4.ensures.value, known.if-len-eq45.is) in
+    elim (forms t id bytes.0 stands) [
+    | inl way ↦ absurd (omega (len, way.0))
+    | inr (inl way) ↦ absurd (omega (len, way.0))
+    | inr (inr (inl way)) ↦ absurd (omega (len, way.0))
+    | inr (inr (inr way)) ↦ known.parse_groups-then-is_prefix.ensures.every id bytes
+        (ap lower known.split_at-prefix.ensures.rest ∙ map-drop lower_byte 9 t ∙ ap (drop 9) way.1)
+    ]
+
+pub uuid-parse-returns-clause-every {𝓁} : needs.uuid-parse-returns-clause-every-goal {𝓁}
+uuid-parse-returns-clause-every known id bytes stands =
+    let t = known.args.text.now in
+    absurd (elim (forms t id bytes.0 stands) [
+    | inl way ↦ known.if-len-eq32.is (known.len.ensures.value ∙ way.0)
+    | inr (inl way) ↦ known.if-len-eq36.is (known.len-2.ensures.value ∙ way.0)
+    | inr (inr (inl way)) ↦ known.if-len-eq38.is (known.len-3.ensures.value ∙ way.0)
+    | inr (inr (inr way)) ↦ elim known.if-len-eq45.branch [
+      | inl prefixed ↦
+        let yes_it_is = prefixed.is_prefix.ensures.value.1
+          (ap lower prefixed.split_at-prefix.ensures.front ∙ map-take lower_byte 9 t ∙ ap (take 9) way.1) in
+        absurd (cc only (yes_it_is, prefixed.if-is_prefix.is))
+      | inr other ↦ other.if-len-eq45.is (known.len-4.ensures.value ∙ way.0)
+      ]
+    ])
+
+pub uuid-is_prefix-returns {𝓁} : needs.uuid-is_prefix-returns-goal {𝓁}
+uuid-is_prefix-returns known =
+    let t = known.args.text.now in
+    let c0 = known.to_lower.ensures.value ∙ ap lower_byte (sym (read t 0 _ known.element-text.is)) in
+    let c1 = known.to_lower-2.ensures.value ∙ ap lower_byte (sym (read t 1 _ known.element-text-2.is)) in
+    let c2 = known.to_lower-3.ensures.value ∙ ap lower_byte (sym (read t 2 _ known.element-text-3.is)) in
+    let c3 = known.to_lower-4.ensures.value ∙ ap lower_byte (sym (read t 3 _ known.element-text-4.is)) in
+    let c4 = known.to_lower-5.ensures.value ∙ ap lower_byte (sym (read t 4 _ known.element-text-5.is)) in
+    let c5 = known.to_lower-6.ensures.value ∙ ap lower_byte (sym (read t 5 _ known.element-text-6.is)) in
+    let c6 = known.to_lower-7.ensures.value ∙ ap lower_byte (sym (read t 6 _ known.element-text-7.is)) in
+    let c7 = known.to_lower-8.ensures.value ∙ ap lower_byte (sym (read t 7 _ known.element-text-8.is)) in
+    let c8 = known.to_lower-9.ensures.value ∙ ap lower_byte (sym (read t 8 _ known.element-text-9.is)) in
+    let listed : lower t ≡ [ known.to_lower.result, known.to_lower-2.result, known.to_lower-3.result, known.to_lower-4.result, known.to_lower-5.result, known.to_lower-6.result, known.to_lower-7.result, known.to_lower-8.result, known.to_lower-9.result ] =
+      ap lower (spelled-is 9 t known.requires) ∙ sym (λ j. [ c0 j, c1 j, c2 j, c3 j, c4 j, c5 j, c6 j, c7 j, c8 j ]) in
+    rw listed (grind with_elements)
+
+pub uuid-parse_groups-returns-then-text-ne45-clause-every {𝓁} :
+    needs.uuid-parse_groups-returns-then-text-ne45-clause-every-goal {𝓁}
+uuid-parse_groups-returns-then-text-ne45-clause-every known id bytes is =
+    let t = known.args.text.now in
+    let at = hyphens id bytes.0 in
+    absurd (elim known.after-if-text-ne45-2.branch [
+    | inl early ↦ elim early.after-if-text-ne45-3.branch [
+      | inl earlier ↦ elim earlier.after-if-text-ne45-4.branch [
+        | inl way ↦ way.if-text-ne45.is (hyphen_stays _
+            (sym (mapped lower_byte t 8 _ known.element-text.is) ∙ ap (λ l. get_or l 8 0) is ∙ at.0))
+        | inr way ↦ way.if-text-ne45-else-text-ne45.is (hyphen_stays _
+            (sym (mapped lower_byte t 13 _ way.element-text-2.is) ∙ ap (λ l. get_or l 13 0) is ∙ at.1))
+        ]
+      | inr way ↦ way.if-text-ne45-else-text-ne45-2.is (hyphen_stays _
+          (sym (mapped lower_byte t 18 _ way.element-text-3.is) ∙ ap (λ l. get_or l 18 0) is ∙ at.2))
+      ]
+    | inr way ↦ way.if-text-ne45-else-text-ne45-3.is (hyphen_stays _
+        (sym (mapped lower_byte t 23 _ way.element-text-4.is) ∙ ap (λ l. get_or l 23 0) is ∙ at.3))
+    ])

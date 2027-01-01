@@ -1,0 +1,108 @@
+-- The text forms, as lists of ASCII bytes: "0" is 48, "A" is 65 and "a" is 97.
+
+from Prim.Native.Nat use ℕ, suc, zero, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from native.Bool use leb, ltb
+from native.List use drop, get_or, length, set, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- ---- Bytes and case
+
+abbrev pub AllBytes : List ℕ → Type 0
+AllBytes bytes = (i : ℕ) → i < length bytes → get_or bytes i 0 < 256
+
+abbrev pub AreBytes : ℕ → List ℕ → Type 0
+AreBytes count bytes = (length bytes ≡ count) × AllBytes bytes
+
+-- A to Z as a to z, and the other way round. Other bytes stay.
+abbrev pub lower_byte : ℕ → ℕ
+lower_byte c = cond (leb 65 c && leb c 90) (c + 32) c
+
+abbrev pub upper_byte : ℕ → ℕ
+upper_byte c = cond (leb 97 c && leb c 122) (c - 32) c
+
+abbrev pub lower : List ℕ → List ℕ
+lower = map lower_byte
+
+abbrev pub upper : List ℕ → List ℕ
+upper = map upper_byte
+
+-- ---- Hex
+
+-- The digits 0 to 9, and then A to F or a to f.
+abbrev pub digit : (is_upper : Bool) (n : ℕ) → ℕ
+digit is_upper n = cond (ltb n 10) (48 + n) (cond is_upper (55 + n) (87 + n))
+
+-- Two digits for each byte, the high one first.
+abbrev pub hex : (is_upper : Bool) → List ℕ → List ℕ
+hex _ [] = []
+hex is_upper (b ∷ bytes) = digit is_upper (b / 16) ∷ digit is_upper (b % 16) ∷ hex is_upper bytes
+
+-- What the code makes of one digit: its value, or 255 if it is none.
+abbrev pub value : ℕ → ℕ
+value c =
+  cond (leb 48 c && leb c 57) (c - 48) (cond (leb 97 c && leb c 102) (c - 87) (cond (leb 65 c && leb c 70) (c - 55) 255))
+
+-- ---- UUIDs (RFC 9562)
+
+-- Section 4: groups of 8, 4, 4, 4 and 12 digits, with hyphens between them.
+abbrev pub hyphenated : (is_upper : Bool) (id : List ℕ) → List ℕ
+hyphenated is_upper id =
+  let digits = hex is_upper id in
+  take 8 digits ++ 45 ∷ take 4 (drop 8 digits) ++ 45 ∷ take 4 (drop 12 digits)
+    ++ 45 ∷ take 4 (drop 16 digits) ++ 45 ∷ drop 20 digits
+
+-- "urn:uuid:"
+abbrev pub urn : List ℕ
+urn = [ 117, 114, 110, 58, 117, 117, 105, 100, 58 ]
+
+-- The texts that stand for a UUID, in either case: 32 digits, or the form with hyphens, which may
+-- be in braces or follow "urn:uuid:".
+abbrev pub StandsFor : (text id : List ℕ) → Type 0
+StandsFor text id =
+  (lower text ≡ hex false id)
+  ⊎ (lower text ≡ hyphenated false id)
+  ⊎ (lower text ≡ 123 ∷ hyphenated false id ++ [ 125 ])
+  ⊎ (lower text ≡ urn ++ hyphenated false id)
+
+-- Sections 4.1, 4.2 and 5.4: the high four bits of byte 6 are 0100, and the high two bits of byte 8
+-- are 10.
+abbrev pub version_4 : List ℕ → List ℕ
+version_4 id = set (set id 6 (4 * 16 + get_or id 6 0 % 16)) 8 (2 * 64 + get_or id 8 0 % 64)
+
+-- The places of a hyphenated text that hold digits.
+abbrev pub without_hyphens : List ℕ → List ℕ
+without_hyphens t =
+  take 8 t ++ take 4 (drop 9 t) ++ take 4 (drop 14 t) ++ take 4 (drop 19 t) ++ take 12 (drop 24 t)
+
+-- ---- ULIDs
+
+-- Crockford's digits: 0 to 9 and A to Z without I, L, O and U.
+abbrev pub alphabet : List ℕ
+alphabet = [
+  48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 65, 66, 67, 68, 69, 70, 71, 72, 74, 75, 77, 78, 80, 81, 82, 83, 84,
+  86, 87, 88, 89, 90
+]
+
+-- The low `count` digits of n to the base 32, the highest first.
+abbrev pub base32 : (count n : ℕ) → List ℕ
+base32 zero _ = []
+base32 (suc count) n = base32 count (n / 32) ++ [ get_or alphabet (n % 32) 0 ]
+
+-- A ULID's bytes as a number, the highest first.
+abbrev pub number : List ℕ → ℕ
+number = of_big_endian
+
+-- What the code makes of one digit in either case: its value, or 255 if it is none.
+abbrev pub value32 : ℕ → ℕ
+value32 c =
+  let u = upper_byte c in
+  cond (leb 48 u && leb u 57) (u - 48)
+    (cond (leb 65 u && leb u 72) (u - 55)
+      (cond (leb 74 u && leb u 75) (u - 56)
+        (cond (leb 77 u && leb u 78) (u - 57)
+          (cond (leb 80 u && leb u 84) (u - 58)
+            (cond (leb 86 u && leb u 90) (u - 59) 255)))))

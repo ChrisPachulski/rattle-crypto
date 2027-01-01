@@ -1,0 +1,61 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.crypto_base64.crate.given use block-decode_words-given, block-encode_words-given, decode-given, encode-given
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.crypto_base64.specs.Rfc4648 use and_then, decode_from
+from Rattle.crypto_base64.specs.Rfc4648 use encode as encoding
+from Rattle.crypto_base64.specs.Words use body, high_bytes, low_bytes
+
+-- The words so far, and then the characters so far, are those of the input so far.
+abbrev pub block-encode_words {𝓁} : block-encode_words-given {𝓁, _}
+block-encode_words = record {
+  map = λ now. (now.k ≤ now.count) × (high_bytes (take now.k now.words) ≡ encoding now.url false (take (6 * now.k) now.input.now));
+  map-measure = λ now. now.count - now.k;
+  store = λ now. (now.j ≤ now.count) × (take (8 * now.j) now.text ≡ high_bytes (take now.j now.words));
+  store-measure = λ now. now.count - now.j;
+}
+
+abbrev pub block-decode_words {𝓁} : block-decode_words-given {𝓁, _}
+block-decode_words = record {
+  map = λ now. (now.k ≤ now.count)
+    × (now.wrong ≡ 0 → body now.url (take (8 * now.k) now.input.now) ≡ Some (low_bytes (take now.k now.words)));
+  map-measure = λ now. now.count - now.k;
+  store = λ now. (now.j ≤ now.count) × (take (6 * now.j) now.bytes ≡ low_bytes (take now.j now.words));
+  store-measure = λ now. now.count - now.j;
+}
+
+-- What is written is the encoding of what is read, in whole groups.
+abbrev pub encode {𝓁} : encode-given {𝓁, _}
+encode = record {
+  blocks = λ now. (now.i ≤ now.n) × (now.i % 3 ≡ 0)
+    × (now.out.old ≡ now.args.out.old ++ encoding now.url false (take now.i now.input.now));
+  blocks-measure = λ now. now.n - now.i;
+  rest = λ now. (now.i ≤ now.n) × (now.i % 3 ≡ 0) × (now.n - now.i < 194)
+    × (now.out.old ≡ now.args.out.old ++ encoding now.url false (take now.i now.input.now));
+  rest-measure = λ now. now.n - now.i;
+  words = λ now. (now.i ≤ now.n) × (now.i % 3 ≡ 0)
+    × (now.out.old ≡ now.args.out.old ++ encoding now.url false (take now.i now.input.now));
+  words-measure = λ now. now.n - now.i;
+}
+
+-- What is decoded so far, and then the decoding of what is left, is the decoding.
+abbrev pub decode {𝓁} : decode-given {𝓁, _}
+decode = record {
+  blocks = λ now. (now.i ≤ now.n)
+    × (decode_from now.url now.mode 0 now.input.now
+      ≡ and_then (Ok now.out) (decode_from now.url now.mode now.i (drop now.i now.input.now)));
+  blocks-measure = λ now. now.n - now.i;
+  rest = λ now. (now.i ≤ now.n)
+    × (decode_from now.url now.mode 0 now.input.now
+      ≡ and_then (Ok now.out) (decode_from now.url now.mode now.i (drop now.i now.input.now)));
+  rest-measure = λ now. now.n - now.i;
+  groups = λ now. (now.i ≤ now.n)
+    × (decode_from now.url now.mode 0 now.input.now
+      ≡ and_then (Ok now.out) (decode_from now.url now.mode now.i (drop now.i now.input.now)));
+  groups-measure = λ now. now.n - now.i;
+}

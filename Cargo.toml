@@ -2,15 +2,11 @@
 name = "rattle_crypto"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.96"
 license = "MIT"
 description = "Hashes, MACs, AES-256-GCM, base64, RS256 verification, ULIDs and UUIDs, with the names of the usual crates"
 readme = "README.md"
 publish = false
 
-# On under cargo and unknown to Rattle, which links through BUILD.bazel.
-[features]
-default = ["cargo"]
-cargo = ["dep:rattle_crypto_link"]
-
 [dependencies]
-rattle_crypto_link = { path = "link", optional = true }
+rattle_crypto_core = { path = "twin" }

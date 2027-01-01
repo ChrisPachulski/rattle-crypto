@@ -1,0 +1,105 @@
+-- Known answers, each proved by `refl`: AnTT's kernel computes the definition.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.crypto_base64.types use
+    Indifferent, InvalidByte, InvalidLastSymbol, InvalidLength, InvalidPadding, RequireCanonical, RequireNone
+from Rattle.crypto_base64.specs.Rfc4648 use decode, encode, sym
+
+-- RFC 4648, section 10
+pub rfc-0 : encode false true [] ≡ []
+rfc-0 = refl
+
+pub rfc-back-0 : decode false RequireCanonical [] ≡ Ok []
+rfc-back-0 = refl
+
+pub rfc-1 : encode false true [ 102 ] ≡ [ 90, 103, 61, 61 ]
+rfc-1 = refl
+
+pub rfc-back-1 : decode false RequireCanonical [ 90, 103, 61, 61 ] ≡ Ok [ 102 ]
+rfc-back-1 = refl
+
+pub rfc-2 : encode false true [ 102, 111 ] ≡ [ 90, 109, 56, 61 ]
+rfc-2 = refl
+
+pub rfc-back-2 : decode false RequireCanonical [ 90, 109, 56, 61 ] ≡ Ok [ 102, 111 ]
+rfc-back-2 = refl
+
+pub rfc-3 : encode false true [ 102, 111, 111 ] ≡ [ 90, 109, 57, 118 ]
+rfc-3 = refl
+
+pub rfc-back-3 : decode false RequireCanonical [ 90, 109, 57, 118 ] ≡ Ok [ 102, 111, 111 ]
+rfc-back-3 = refl
+
+pub rfc-4 : encode false true [ 102, 111, 111, 98 ] ≡ [ 90, 109, 57, 118, 89, 103, 61, 61 ]
+rfc-4 = refl
+
+pub rfc-back-4 : decode false RequireCanonical [ 90, 109, 57, 118, 89, 103, 61, 61 ] ≡ Ok [ 102, 111, 111, 98 ]
+rfc-back-4 = refl
+
+pub rfc-5 : encode false true [ 102, 111, 111, 98, 97 ] ≡ [ 90, 109, 57, 118, 89, 109, 69, 61 ]
+rfc-5 = refl
+
+pub rfc-back-5 : decode false RequireCanonical [ 90, 109, 57, 118, 89, 109, 69, 61 ] ≡ Ok [ 102, 111, 111, 98, 97 ]
+rfc-back-5 = refl
+
+pub rfc-6 : encode false true [ 102, 111, 111, 98, 97, 114 ] ≡ [ 90, 109, 57, 118, 89, 109, 70, 121 ]
+rfc-6 = refl
+
+pub rfc-back-6 : decode false RequireCanonical [ 90, 109, 57, 118, 89, 109, 70, 121 ] ≡ Ok [ 102, 111, 111, 98, 97, 114 ]
+rfc-back-6 = refl
+
+-- Tables 1 and 2, as texts: the characters of the values 0 to 63.
+abbrev table : Bool → ℕ → List ℕ → List ℕ
+table url zero rest = rest
+table url (suc n) rest = table url n (sym url n ∷ rest)
+
+pub table-1 : table false 64 [] ≡ [ 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 43, 47 ]
+table-1 = refl
+
+pub table-2 : table true 64 [] ≡ [ 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 45, 95 ]
+table-2 = refl
+
+-- Section 5's alphabet, without padding.
+pub url-1 : encode true false [ 255, 254 ] ≡ [ 95, 95, 52 ]
+url-1 = refl
+
+pub std-1 : encode false true [ 255, 254 ] ≡ [ 47, 47, 52, 61 ]
+std-1 = refl
+
+-- Errors of the base64 crate, from src/base64.rs's tests
+pub error-0 : decode false RequireCanonical [ 90, 103 ] ≡ Err InvalidPadding
+error-0 = refl
+
+pub error-1 : decode false RequireCanonical [ 90, 103, 61 ] ≡ Err InvalidPadding
+error-1 = refl
+
+pub error-2 : decode true RequireNone [ 90, 103, 61, 61 ] ≡ Err InvalidPadding
+error-2 = refl
+
+pub error-3 : decode false RequireCanonical [ 90 ] ≡ Err (InvalidLength 1)
+error-3 = refl
+
+pub error-4 : decode false RequireCanonical [ 90, 109, 57, 118, 90 ] ≡ Err (InvalidLength 5)
+error-4 = refl
+
+pub error-5 : decode false RequireCanonical [ 90, 109, 57, 118, 10 ] ≡ Err (InvalidByte 4 10)
+error-5 = refl
+
+pub error-6 : decode false RequireCanonical [ 90, 109, 61, 118 ] ≡ Err (InvalidByte 2 61)
+error-6 = refl
+
+pub error-7 : decode false RequireCanonical [ 90, 103, 61, 61, 90, 103, 61, 61 ] ≡ Err (InvalidByte 2 61)
+error-7 = refl
+
+pub error-8 : decode true RequireNone [ 90, 109, 57, 118, 90, 109, 57, 118, 43, 109, 57, 118 ] ≡ Err (InvalidByte 8 43)
+error-8 = refl
+
+pub error-9 : decode false RequireCanonical [ 90, 104, 61, 61 ] ≡ Err (InvalidLastSymbol 1 104 33)
+error-9 = refl
+
+pub some-padding : decode false Indifferent [ 90, 103, 61 ] ≡ Ok [ 102 ]
+some-padding = refl

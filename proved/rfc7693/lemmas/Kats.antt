@@ -1,0 +1,68 @@
+-- Known answers, each proved by `refl`: AnTT computes the definition on the input. The first is
+-- RFC 7693's appendix B. The others, whose messages and keys were chosen here, were computed by
+-- CPython's hashlib, which wraps the BLAKE2 reference code.
+
+from Rattle.crypto_rfc7693.specs.Blake2s use
+    F, G, blake2s, blake2s256, block_at, block_count, data_blocks, first_bytes, first_state, folded, initial,
+    over_blocks, padded, rotr, round, rounds, words
+from native.List use replicate
+from std.List use [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- RFC 7693, appendix B: BLAKE2s-256("abc").
+pub rfc_abc : blake2s256 [ 97, 98, 99 ] ≡ [ 80, 140, 94, 140, 50, 124, 20, 226, 225, 167, 43, 163, 78, 235, 69, 47, 55, 69, 139, 32, 158, 214, 58, 41, 77, 153, 155, 76, 134, 103, 89, 130 ]
+unfolding F G blake2s blake2s256 block_at block_count data_blocks first_bytes first_state folded initial over_blocks padded replicate rotr round rounds words
+rfc_abc = refl
+
+-- The empty message.
+pub empty_message : blake2s256 [] ≡ [ 105, 33, 122, 48, 121, 144, 128, 148, 225, 17, 33, 208, 66, 53, 74, 124, 31, 85, 182, 72, 44, 161, 165, 30, 27, 37, 13, 253, 30, 208, 238, 249 ]
+unfolding F G blake2s blake2s256 block_at block_count data_blocks first_bytes first_state folded initial over_blocks padded replicate rotr round rounds words
+empty_message = refl
+
+pub plain_1 : blake2s 32 [] [ 1 ] ≡ [ 252, 135, 244, 241, 215, 33, 148, 45, 40, 42, 166, 25, 137, 192, 105, 178, 144, 209, 68, 125, 32, 212, 184, 17, 67, 15, 71, 234, 14, 223, 153, 145 ]
+unfolding F G blake2s block_at block_count data_blocks first_bytes first_state folded initial over_blocks padded replicate rotr round rounds words
+plain_1 = refl
+
+pub plain_63 : blake2s 32 [] [ 63, 70, 77, 84, 91, 98, 105, 112, 119, 126, 133, 140, 147, 154, 161, 168, 175, 182, 189, 196, 203, 210, 217, 224, 231, 238, 245, 252, 3, 10, 17, 24, 31, 38, 45, 52, 59, 66, 73, 80, 87, 94, 101, 108, 115, 122, 129, 136, 143, 150, 157, 164, 171, 178, 185, 192, 199, 206, 213, 220, 227, 234, 241 ] ≡ [ 92, 158, 179, 229, 172, 249, 55, 153, 166, 135, 119, 242, 124, 221, 232, 233, 12, 177, 109, 81, 27, 121, 131, 168, 117, 172, 93, 191, 168, 172, 167, 120 ]
+unfolding F G blake2s block_at block_count data_blocks first_bytes first_state folded initial over_blocks padded replicate rotr round rounds words
+plain_63 = refl
+
+pub plain_64 : blake2s 32 [] [ 64, 71, 78, 85, 92, 99, 106, 113, 120, 127, 134, 141, 148, 155, 162, 169, 176, 183, 190, 197, 204, 211, 218, 225, 232, 239, 246, 253, 4, 11, 18, 25, 32, 39, 46, 53, 60, 67, 74, 81, 88, 95, 102, 109, 116, 123, 130, 137, 144, 151, 158, 165, 172, 179, 186, 193, 200, 207, 214, 221, 228, 235, 242, 249 ] ≡ [ 133, 222, 23, 180, 226, 88, 24, 137, 185, 139, 148, 131, 70, 169, 112, 181, 41, 27, 93, 42, 42, 142, 231, 91, 26, 162, 187, 176, 43, 152, 178, 17 ]
+unfolding F G blake2s block_at block_count data_blocks first_bytes first_state folded initial over_blocks padded replicate rotr round rounds words
+plain_64 = refl
+
+pub plain_65 : blake2s 32 [] [ 65, 72, 79, 86, 93, 100, 107, 114, 121, 128, 135, 142, 149, 156, 163, 170, 177, 184, 191, 198, 205, 212, 219, 226, 233, 240, 247, 254, 5, 12, 19, 26, 33, 40, 47, 54, 61, 68, 75, 82, 89, 96, 103, 110, 117, 124, 131, 138, 145, 152, 159, 166, 173, 180, 187, 194, 201, 208, 215, 222, 229, 236, 243, 250, 1 ] ≡ [ 28, 26, 150, 25, 162, 109, 124, 213, 80, 25, 149, 103, 229, 195, 22, 235, 61, 179, 61, 150, 194, 151, 144, 166, 198, 139, 167, 241, 238, 138, 136, 3 ]
+unfolding F G blake2s block_at block_count data_blocks first_bytes first_state folded initial over_blocks padded replicate rotr round rounds words
+plain_65 = refl
+
+pub plain_128 : blake2s 32 [] [ 128, 135, 142, 149, 156, 163, 170, 177, 184, 191, 198, 205, 212, 219, 226, 233, 240, 247, 254, 5, 12, 19, 26, 33, 40, 47, 54, 61, 68, 75, 82, 89, 96, 103, 110, 117, 124, 131, 138, 145, 152, 159, 166, 173, 180, 187, 194, 201, 208, 215, 222, 229, 236, 243, 250, 1, 8, 15, 22, 29, 36, 43, 50, 57, 64, 71, 78, 85, 92, 99, 106, 113, 120, 127, 134, 141, 148, 155, 162, 169, 176, 183, 190, 197, 204, 211, 218, 225, 232, 239, 246, 253, 4, 11, 18, 25, 32, 39, 46, 53, 60, 67, 74, 81, 88, 95, 102, 109, 116, 123, 130, 137, 144, 151, 158, 165, 172, 179, 186, 193, 200, 207, 214, 221, 228, 235, 242, 249 ] ≡ [ 70, 191, 122, 191, 57, 127, 140, 143, 134, 86, 98, 121, 203, 162, 80, 92, 157, 37, 91, 231, 64, 151, 96, 220, 50, 122, 229, 32, 250, 175, 53, 106 ]
+unfolding F G blake2s block_at block_count data_blocks first_bytes first_state folded initial over_blocks padded replicate rotr round rounds words
+plain_128 = refl
+
+pub plain_129 : blake2s 32 [] [ 129, 136, 143, 150, 157, 164, 171, 178, 185, 192, 199, 206, 213, 220, 227, 234, 241, 248, 255, 6, 13, 20, 27, 34, 41, 48, 55, 62, 69, 76, 83, 90, 97, 104, 111, 118, 125, 132, 139, 146, 153, 160, 167, 174, 181, 188, 195, 202, 209, 216, 223, 230, 237, 244, 251, 2, 9, 16, 23, 30, 37, 44, 51, 58, 65, 72, 79, 86, 93, 100, 107, 114, 121, 128, 135, 142, 149, 156, 163, 170, 177, 184, 191, 198, 205, 212, 219, 226, 233, 240, 247, 254, 5, 12, 19, 26, 33, 40, 47, 54, 61, 68, 75, 82, 89, 96, 103, 110, 117, 124, 131, 138, 145, 152, 159, 166, 173, 180, 187, 194, 201, 208, 215, 222, 229, 236, 243, 250, 1 ] ≡ [ 3, 14, 68, 218, 18, 38, 190, 7, 101, 227, 255, 49, 168, 73, 172, 163, 44, 178, 2, 34, 172, 61, 195, 47, 241, 6, 112, 220, 149, 178, 37, 52 ]
+unfolding F G blake2s block_at block_count data_blocks first_bytes first_state folded initial over_blocks padded replicate rotr round rounds words
+plain_129 = refl
+
+pub short_digest : blake2s 20 [] [ 97, 98, 99 ] ≡ [ 90, 227, 185, 155, 226, 155, 1, 131, 76, 59, 80, 133, 33, 237, 230, 4, 56, 248, 222, 23 ]
+unfolding F G blake2s block_at block_count data_blocks first_bytes first_state folded initial over_blocks padded replicate rotr round rounds words
+short_digest = refl
+
+pub keyed_0 : blake2s 32 [ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31 ] [] ≡ [ 72, 168, 153, 125, 164, 7, 135, 107, 61, 121, 192, 217, 35, 37, 173, 59, 137, 203, 183, 84, 216, 106, 183, 26, 238, 4, 122, 211, 69, 253, 44, 73 ]
+unfolding F G blake2s block_at block_count data_blocks first_bytes first_state folded initial over_blocks padded replicate rotr round rounds words
+keyed_0 = refl
+
+pub keyed_1 : blake2s 32 [ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31 ] [ 0 ] ≡ [ 64, 209, 95, 238, 124, 50, 136, 48, 22, 106, 195, 249, 24, 101, 15, 128, 126, 126, 1, 225, 119, 37, 140, 220, 10, 57, 177, 31, 89, 128, 102, 241 ]
+unfolding F G blake2s block_at block_count data_blocks first_bytes first_state folded initial over_blocks padded replicate rotr round rounds words
+keyed_1 = refl
+
+pub keyed_64 : blake2s 32 [ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31 ] [ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63 ] ≡ [ 137, 117, 176, 87, 127, 211, 85, 102, 215, 80, 179, 98, 176, 137, 122, 38, 195, 153, 19, 109, 240, 123, 171, 171, 189, 230, 32, 63, 242, 149, 78, 212 ]
+unfolding F G blake2s block_at block_count data_blocks first_bytes first_state folded initial over_blocks padded replicate rotr round rounds words
+keyed_64 = refl
+
+pub keyed_65 : blake2s 32 [ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31 ] [ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64 ] ≡ [ 33, 254, 12, 235, 0, 82, 190, 127, 176, 240, 4, 24, 124, 172, 215, 222, 103, 250, 110, 176, 147, 141, 146, 118, 119, 242, 57, 140, 19, 35, 23, 168 ]
+unfolding F G blake2s block_at block_count data_blocks first_bytes first_state folded initial over_blocks padded replicate rotr round rounds words
+keyed_65 = refl
+
+pub short_key : blake2s 16 [ 0, 1, 2, 3, 4 ] [ 97, 98, 99 ] ≡ [ 197, 123, 213, 186, 186, 157, 41, 54, 152, 78, 182, 176, 120, 106, 206, 201 ]
+unfolding F G blake2s block_at block_count data_blocks first_bytes first_state folded initial over_blocks padded replicate rotr round rounds words
+short_key = refl

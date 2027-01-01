@@ -1,0 +1,240 @@
+-- What the steps come to: products, R * R, and the verdict on a signature.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.List use get_elem?, get_or, get_or-replicate, length, length-replicate, replicate, set, take, take-length
+from native.Nat use add-mod_left, mod-eq_of_lt, mod-lt, mul-le-mul_right, pow-add, pow-le-pow_right, pow-suc
+from std.Bool use Bool, false, true
+from std.List use List, []
+from std.Logic use inl, inr, ◌↔◌, ◌≢◌, ◌⊎◌
+from std.Option use Option, some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.crypto_rfc8017.specs.Rsa use EMSA_PKCS1_v1_5_ENCODE, I2OSP, OS2IP, Valid
+from Rattle.crypto_rfc8017.specs.Lemmas.Octets use OS2IP-bound, OS2IP-least, Octets, converts, valid-iff
+from Rattle.crypto_rsa.specs.Keys use acceptable, acceptable_exponent
+from Rattle.crypto_rsa.specs.Limbs use low, value, word
+from Rattle.crypto_rsa.specs.Lemmas.Rows use row-bound, row-value
+from Rattle.crypto_rsa.specs.Lemmas.Steps use horner
+from Rattle.crypto_rsa.specs.Lemmas.Values use Words, at, low-bound, low-written, value-low, word-of
+
+-- ── Reducing ──────────────────────────────────────────────────────────────────────────────────
+
+-- Taking the modulus off once is enough. W is 2^64 to the limbs' count, and b the borrow.
+pub reduced : (x top W n x' b : ℕ) → x + top * W < 2 * n → n < W → x < W → x' < W → b ≤ 1 →
+    (top ≢ 0) ⊎ (n ≤ x) → x' + n ≡ x + b * W → x' ≡ (x + top * W) % n
+reduced x top W n x' b fits hn hx hx' hb why e =
+    let (sum, below) = cases in
+    sym (ap (λ z. z % n) sum ∙ add-mod_left n x' ∙ mod-eq_of_lt below)
+  where
+    cases : (x + top * W ≡ n + x') × (x' < n)
+    cases =
+        let tops : (top ≡ 0) ⊎ ((top ≡ 1) ⊎ (2 ≤ top)) = omega in
+        let bs : (b ≡ 0) ⊎ (b ≡ 1) = omega in
+        elim tops [
+          | inl t ↦
+            let tW : top * W ≡ 0 = ap (λ z. z * W) t ∙ omega in
+            let over : n ≤ x = elim why [ inl ne ↦ absurd (ne t) | inr h ↦ h ] in
+            elim bs [
+              | inl z ↦ let bW : b * W ≡ 0 = ap (λ z. z * W) z ∙ omega in (omega, omega)
+              | inr z ↦ let bW : b * W ≡ W = ap (λ z. z * W) z ∙ omega in absurd omega
+            ]
+          | inr rest ↦ elim rest [
+            | inl t ↦
+              let tW : top * W ≡ W = ap (λ z. z * W) t ∙ omega in
+              elim bs [
+                | inl z ↦ let bW : b * W ≡ 0 = ap (λ z. z * W) z ∙ omega in absurd omega
+                | inr z ↦ let bW : b * W ≡ W = ap (λ z. z * W) z ∙ omega in (omega, omega)
+              ]
+            | inr t ↦ absurd (omega (mul-le-mul_right W t))
+          ]
+        ]
+
+-- ── A product ─────────────────────────────────────────────────────────────────────────────────
+
+pub product-step : (left right modulus sum sum' : List ℕ) (i i' k top top' l m : ℕ) →
+    (length sum ≡ k)
+    × (top ≤ 2)
+    × (value sum + top * word ^ k < value right + value modulus)
+    × ((word ^ i * (value sum + top * word ^ k)) % value modulus ≡ (low i left * value right) % value modulus) →
+    length sum' ≡ length sum → top' ≤ 2 → l < word → m < word → get_elem? left i ≡ some l → i' ≡ suc i →
+    word * (value sum' + top' * word ^ length sum)
+      ≡ value sum + top * word ^ length sum + l * value right + m * value modulus →
+    (length sum' ≡ k)
+    × (top' ≤ 2)
+    × (value sum' + top' * word ^ k < value right + value modulus)
+    × ((word ^ i' * (value sum' + top' * word ^ k)) % value modulus ≡ (low i' left * value right) % value modulus)
+product-step left right modulus sum sum' i i' k top top' l m (len, t, below, value-so-far) len' t' hl hm el n e =
+    let A = value sum + top * word ^ k in
+    let A' = value sum' + top' * word ^ k in
+    let R = value right in
+    let N = value modulus in
+    let e' : word * A' ≡ A + l * R + m * N =
+        subst (λ j. word * (value sum' + top' * word ^ j) ≡ value sum + top * word ^ j + l * R + m * N) len e in
+    (len' ∙ len, t', row-bound A A' l m R N hl hm e' below,
+      subst (λ j. (word ^ j * A') % N ≡ (low j left * R) % N) (sym n)
+        (ap (λ z. (z * A') % N) (pow-suc word i)
+          ∙ row-value A A' l m R N (word ^ i) (low i left) e' value-so-far
+          ∙ ap (λ z. ((low i left + z * word ^ i) * R) % N) (sym (at left i el))))
+
+-- ── R * R ─────────────────────────────────────────────────────────────────────────────────────
+
+-- The last limb isn't zero.
+pub top-limb : (n : List ℕ) (k h : ℕ) → Words n → length n ≡ suc k → word ^ k ≤ value n →
+    get_elem? n k ≡ some h → 1 ≤ h
+top-limb n k h w len big e =
+    let v : value n ≡ low k n + h * word ^ k =
+        value-low n ∙ ap (λ j. low j n) len ∙ ap (λ z. low k n + z * word ^ k) (at n k e) in
+    let b = low-bound k n w omega in
+    let cases : (h ≡ 0) ⊎ (1 ≤ h) = omega in
+    elim cases [
+      | inl z ↦ let none : h * word ^ k ≡ 0 = ap (λ y. y * word ^ k) z ∙ omega in absurd omega
+      | inr p ↦ p
+    ]
+
+zeros-low : (i k : ℕ) → i ≤ k → low i (replicate k 0) ≡ 0
+zeros-low zero k h = refl
+zeros-low (suc i) k h =
+    let limb : get_or (replicate k 0) i 0 * word ^ i ≡ 0 = ap (λ z. z * word ^ i) (get_or-replicate 0 0 k h) ∙ omega in
+    omega only (limb, zeros-low i k omega)
+
+-- A power of two in the last limb.
+pub one-limb : (k bit : ℕ) → value (set (replicate (suc k) 0) k bit) ≡ bit * word ^ k
+one-limb k bit =
+    let zs = replicate (suc k) 0 in
+    let len : length zs ≡ suc k = length-replicate (suc k) 0 in
+    value-low (set zs k bit) ∙ ap (λ j. low j (set zs k bit)) (native.List.length-set zs k bit ∙ len)
+      ∙ low-written k zs bit omega ∙ ap (λ z. z + bit * word ^ k) (zeros-low k (suc k) omega) ∙ omega
+
+-- It is below an odd number whose last limb is no smaller.
+pub one-limb-below : (n : List ℕ) (k h bit : ℕ) → length n ≡ suc (suc k) → value n % 2 ≡ 1 →
+    get_elem? n (suc k) ≡ some h → bit ≤ h → bit * word ^ suc k < value n
+one-limb-below n k h bit len odd e le =
+    let v : value n ≡ low (suc k) n + h * word ^ suc k =
+        value-low n ∙ ap (λ j. low j n) len ∙ ap (λ z. low (suc k) n + z * word ^ suc k) (at n (suc k) e) in
+    let m = mul-le-mul_right (word ^ suc k) le in
+    let even : bit * word ^ suc k ≡ 2 * (2 ^ 63 * (bit * word ^ k)) = omega in
+    omega only (v, m, even, odd)
+
+-- ── Sizes ─────────────────────────────────────────────────────────────────────────────────────
+
+pub word-octets : (j : ℕ) → word ^ j ≡ 256 ^ (8 * j)
+word-octets zero = refl
+word-octets (suc j) =
+    pow-suc word j ∙ ap (λ z. z * word) (word-octets j) ∙ sym (pow-add 256 (8 * j) 8)
+      ∙ ap (λ z. 256 ^ z) {x = 8 * j + 8} {y = 8 * suc j} omega
+
+-- A modulus without a leading zero fills its limbs.
+pub fills : (n : List ℕ) (limbs k : ℕ) → length n ≡ suc k → 1 ≤ get_or n 0 0 → 8 * limbs ≤ k →
+    word ^ limbs ≤ OS2IP n
+fills n limbs k len first small =
+    let a = OS2IP-least n k len first in
+    let b : 256 ^ (8 * limbs) ≤ 256 ^ k = pow-le-pow_right {n = 256} omega small in
+    omega (word-octets limbs)
+
+-- The last octet says if the number is odd.
+pub last-octet : (xs : List ℕ) (k x : ℕ) → length xs ≡ suc k → get_elem? xs k ≡ some x → OS2IP xs % 2 ≡ x % 2
+last-octet xs k x len e =
+    let h = horner xs k (suc k) x e omega refl in
+    let all : take (suc k) xs ≡ xs = ap (λ j. take j xs) (sym len) ∙ take-length xs in
+    let v : OS2IP xs ≡ OS2IP (take k xs) * 256 + x = ap OS2IP (sym all) ∙ h in
+    omega only v
+
+-- More than five octets are too many for an exponent.
+pub too-long : (e : List ℕ) → 5 < length e → ¬ acceptable_exponent e
+too-long e long (first, odd, least, most) =
+    let k = length e - 1 in
+    let a = OS2IP-least e k omega omega in
+    let b : 256 ^ 5 ≤ 256 ^ k = pow-le-pow_right {n = 256} omega {i = 5} {j = k} omega in
+    omega only (a, b, most)
+
+-- ── The verdict ───────────────────────────────────────────────────────────────────────────────
+
+abbrev pub Equation : (n e M S : List ℕ) → Type 0
+Equation n e M S = I2OSP (OS2IP S ^ OS2IP e % OS2IP n) (length n) ≡ EMSA_PKCS1_v1_5_ENCODE M (length n)
+
+abbrev pub Verdict : Bool → (n e M S : List ℕ) → Type 0
+Verdict result n e M S =
+    ((result ≡ true) ↔ (acceptable n e M S × Equation n e M S))
+    × ((result ≡ true) ↔ (acceptable n e M S × Valid n e M S))
+
+pub refused : (n e M S : List ℕ) → ¬ acceptable n e M S → Verdict false n e M S
+refused n e M S not_ok =
+    let never : ¬ (false ≡ true) = grind in
+    ((λ f. absurd (never f), λ p. absurd (not_ok p.0)), (λ f. absurd (never f), λ p. absurd (not_ok p.0)))
+
+pub judged : (result : Bool) (n e M S EM : List ℕ) (opened wanted : ℕ) →
+    acceptable n e M S →
+    opened ≡ OS2IP S ^ OS2IP e % OS2IP n → opened < 256 ^ length n →
+    EMSA_PKCS1_v1_5_ENCODE M (length n) ≡ some EM → length EM ≡ length n → Octets EM →
+    wanted ≡ OS2IP EM → ((result ≡ true) ↔ (opened ≡ wanted)) →
+    Verdict result n e M S
+judged result n e M S EM opened wanted ok eo small enc len octets ew same =
+    let x = OS2IP S ^ OS2IP e % OS2IP n in
+    let fits : x < 256 ^ length EM = subst (λ z. z < 256 ^ length EM) eo (subst (λ j. opened < 256 ^ j) (sym len) small) in
+    let conv : (I2OSP x (length n) ≡ some EM) ↔ (x ≡ OS2IP EM) =
+        subst (λ j. (I2OSP x j ≡ some EM) ↔ (x ≡ OS2IP EM)) len (converts x EM octets fits) in
+    let there : (result ≡ true) → Equation n e M S = λ t. conv.1 (sym eo ∙ same.0 t ∙ ew) ∙ sym enc in
+    let back : Equation n e M S → (result ≡ true) = λ q. same.1 (eo ∙ conv.0 (q ∙ enc) ∙ sym ew) in
+    let whole = valid-iff n e M S ok.3 ok.4 in
+    ((λ t. (ok, there t), λ p. back p.1),
+     (λ t. (ok, whole.1 (there t, (EM, enc))), λ p. back (whole.0 p.1).0))
+
+-- ── Octets read into a word ───────────────────────────────────────────────────────────────────
+
+pub room : (v i x : ℕ) → v < 256 ^ i → i < 8 → x < 256 → v * 256 + x < 2 ^ 64
+room v i x h small o =
+    let p : 256 ^ i ≤ 256 ^ 7 = pow-le-pow_right {n = 256} omega {i = i} {j = 7} omega in
+    omega only (h, p, o)
+
+-- ── What the key's limbs satisfy ──────────────────────────────────────────────────────────────
+
+pub key-limbs : (n limbs : List ℕ) (last : ℕ) → value limbs ≡ OS2IP n → length limbs ≡ (length n + 7) / 8 →
+    256 ≤ length n → length n ≤ 1024 → get_or n 0 0 ≢ 0 → get_elem? n (length n - 1) ≡ some last → last % 2 ≡ 1 →
+    (2 ≤ length limbs) × (length limbs ≤ 2 ^ 32) × (value limbs % 2 ≡ 1) × (word ^ (length limbs - 1) ≤ value limbs)
+key-limbs n limbs last v len low_ high first el odd =
+    let k = length n - 1 in
+    let up : length n ≡ suc k = omega in
+    (omega only (len, low_), omega only (len, high),
+      ap (λ z. z % 2) v ∙ last-octet n k last up el ∙ odd,
+      subst (λ z. word ^ (length limbs - 1) ≤ z) (sym v)
+        (fills n (length limbs - 1) k up (omega only first) (omega only (len, low_))))
+
+-- All that `verify` has found out when it compares the numbers.
+pub verdict : (result : Bool) (n e M S EM modulus number opened wanted : List ℕ) (first last power : ℕ) →
+    256 ≤ length n → length n ≤ 1024 → length S ≡ length n → length M ≤ 2 ^ 61 - 1 →
+    get_elem? n 0 ≡ some first → first ≢ 0 → get_elem? n (length n - 1) ≡ some last → last % 2 ≢ 0 →
+    acceptable_exponent e → power ≡ OS2IP e → value modulus ≡ OS2IP n → value number ≡ OS2IP S →
+    value number < value modulus → value number ≢ 0 →
+    value opened ≡ value number ^ power % value modulus →
+    EMSA_PKCS1_v1_5_ENCODE M (length n) ≡ some EM → length EM ≡ length n → Octets EM →
+    value wanted ≡ OS2IP EM → ((result ≡ true) ↔ (value opened ≡ value wanted)) →
+    Octets n →
+    Verdict result n e M S
+verdict result n e M S EM modulus number opened wanted first last power lo hi ls lm ef nf el ol ae ep vm vn less nz
+    vo enc len octets vw same on =
+    let odd : OS2IP n % 2 ≡ 1 = last-octet n (length n - 1) last omega el ∙ omega only ol in
+    let lead : get_or n 0 0 ≢ 0 = λ z. nf (sym (at n 0 ef) ∙ z) in
+    let ok : acceptable n e M S =
+        ((lo, hi, lead, odd), ae, lm, ls, omega only (less, vm, vn), λ z. nz (vn ∙ z)) in
+    let opens : value opened ≡ OS2IP S ^ OS2IP e % OS2IP n =
+        vo ∙ ap₂ (λ a b. a ^ b % value modulus) vn ep ∙ ap (λ z. OS2IP S ^ OS2IP e % z) vm in
+    let positive_n : 0 < OS2IP n = omega only odd in
+    let small : value opened < 256 ^ length n =
+        subst (λ z. z < 256 ^ length n) (sym opens)
+          (omega only (mod-lt (OS2IP S ^ OS2IP e) positive_n, OS2IP-bound n on)) in
+    judged result n e M S EM (value opened) (value wanted) ok opens small enc len octets vw same
+
+-- ── Why a key is refused ──────────────────────────────────────────────────────────────────────
+
+pub leading-zero : (n e M S : List ℕ) (first : ℕ) → get_elem? n 0 ≡ some first → first ≡ 0 → ¬ acceptable n e M S
+leading-zero n e M S first el z ok = ok.0.2 (at n 0 el ∙ z)
+
+pub even-modulus : (n e M S : List ℕ) (last : ℕ) → get_elem? n (length n - 1) ≡ some last → last % 2 ≡ 0 →
+    ¬ acceptable n e M S
+even-modulus n e M S last el even ok =
+    let size : 256 ≤ length n = ok.0.0 in
+    let odd : OS2IP n % 2 ≡ 1 = ok.0.3 in
+    let parity = last-octet n (length n - 1) last omega el in
+    omega only (odd, parity, even)
+
+pub true_or_false : (b : Bool) → b ≡ true → b ≡ false → ⊥
+true_or_false b t f = grind

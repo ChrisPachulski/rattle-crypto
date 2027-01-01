@@ -1,0 +1,152 @@
+//! HMAC-SHA-256 (RFC 2104) and HKDF-SHA-256 (RFC 5869), proved to compute the definitions in
+//! `//proved/fips180`.
+//!
+//! The limits in the contracts are those of SHA-256, which hashes messages of fewer than 2^64 bits.
+//! No branch and no index comes from a key or a message, but only from their lengths. That is not
+//! proved, and nothing here proves what a compiler makes of it.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use crypto_sha256::{Sha256, sha256};
+
+ghost { use Rattle.crypto_fips180.specs.Hmac256 as rfc2104 };
+ghost { use Rattle.crypto_fips180.specs.Hkdf256 as rfc5869 };
+
+/// An HMAC-SHA-256 computation that takes its message in pieces. `specs.Keyed mac key m` says that
+/// `mac` has the key `key` and has taken the message `m`. A copy of one without a message yet saves
+/// hashing the key again.
+#[derive(Clone, Copy, Drop)]
+pub struct HmacSha256 {
+    /// The hash of the key with 0x36 in each byte, and then the message.
+    inner: Sha256,
+    /// The hash of the key with 0x5c in each byte.
+    outer: Sha256,
+}
+
+impl HmacSha256 {
+    /// Takes a key of any length.
+    pub fn new(key: &[u8]) -> HmacSha256
+        ensures { length key.now ≤ 2 ^ 61 - 1 → specs.Keyed result key.now [] }
+    {
+        let block = key_block(key);
+        let mut inner = Sha256::new();
+        inner.update(&masked(block, 0x36));
+        let mut outer = Sha256::new();
+        outer.update(&masked(block, 0x5c));
+        HmacSha256 { inner, outer }
+    }
+
+    /// Takes the next piece of the message.
+    pub fn update(&mut self, data: &[u8])
+        ensures {
+            (key m : List ℕ) → specs.Keyed self.old key m → specs.Keyed self.new key (m ++ data.now)
+        }
+    {
+        self.inner.update(data);
+    }
+
+    /// The MAC. Compare it with `crypto_ct::eq`.
+    pub fn finalize(self) -> [u8; 32]
+        ensures {
+            (key m : List ℕ) → length m ≤ 2 ^ 61 - 65 → specs.Keyed self key m → result ≡ rfc2104.hmac key m
+        }
+    {
+        let tag = self.inner.finalize();
+        let mut outer = self.outer;
+        outer.update(&tag);
+        outer.finalize()
+    }
+}
+
+/// The key as one block: hashed if it is longer, and then padded with zeros.
+fn key_block(key: &[u8]) -> [u8; 64]
+    ensures { length key.now ≤ 2 ^ 61 - 1 → result ≡ rfc2104.wrap key.now }
+{
+    let mut block = [0u8; 64];
+    if key.len() <= 64 {
+        block[..key.len()].copy_from_slice(key);
+    } else {
+        block[..32].copy_from_slice(&sha256(key));
+    }
+    block
+}
+
+/// Each byte of `block`, exclusive-or `mask`.
+fn masked(block: [u8; 64], mask: u8) -> [u8; 64]
+    ensures { result ≡ rfc2104.xor mask block }
+{
+    let mut out = [0u8; 64];
+    for i in 0usize..64 {
+        out[i] = mask ^ block[i];
+    }
+    out
+}
+
+/// HKDF-Extract, RFC 5869 §2.2: the pseudorandom key. With an empty salt it is what the RFC says
+/// for no salt.
+pub fn hkdf_extract(salt: &[u8], ikm: &[u8]) -> [u8; 32]
+    ensures {
+        length salt.now ≤ 2 ^ 61 - 1 → length ikm.now ≤ 2 ^ 61 - 65
+        → result ≡ rfc5869.hkdf_extract salt.now ikm.now
+    }
+{
+    let mut mac = HmacSha256::new(salt);
+    mac.update(ikm);
+    mac.finalize()
+}
+
+/// HKDF-Expand, RFC 5869 §2.3: fills `okm` and returns true. If `okm` is longer than the
+/// 255 * 32 bytes that the RFC allows, it returns false and leaves `okm` alone. The RFC wants a
+/// `prk` of at least 32 bytes, which this doesn't check.
+pub fn hkdf_expand(prk: &[u8], info: &[u8], okm: &mut [u8]) -> bool
+    ensures fits { result ≡ true ↔ length okm.old ≤ 255 * 32 }
+    ensures refused { result ≡ false → okm.new ≡ okm.old }
+    ensures filled {
+        result ≡ true → length prk.now ≤ 2 ^ 61 - 1 → length info.now ≤ 2 ^ 61 - 98
+        → okm.new ≡ rfc5869.hkdf_expand prk.now info.now (length okm.old)
+    }
+{
+    hkdf_expand_from(&HmacSha256::new(prk), info, okm)
+}
+
+/// `hkdf_expand` from `HmacSha256::new(prk)`, which the caller may keep for more calls.
+pub fn hkdf_expand_from(mac: &HmacSha256, info: &[u8], okm: &mut [u8]) -> bool
+    ensures fits { result ≡ true ↔ length okm.old ≤ 255 * 32 }
+    ensures refused { result ≡ false → okm.new ≡ okm.old }
+    ensures filled {
+        (prk : List ℕ) → result ≡ true → specs.Keyed mac.now prk [] → length info.now ≤ 2 ^ 61 - 98
+        → okm.new ≡ rfc5869.hkdf_expand prk info.now (length okm.old)
+    }
+{
+    let len = okm.len();
+    if len > 255 * 32 {
+        return false;
+    }
+    let count = (len + 31) / 32;
+    // T(i), of which T(0) has no bytes.
+    let mut last = [0u8; 32];
+    let mut have: usize = 0;
+    for i in 0usize..count {
+        last = output_block(mac, &last[..have], info, (i + 1) as u8);
+        have = 32;
+        let start = 32 * i;
+        let end = if len - start < 32 { len } else { start + 32 };
+        okm[start..end].copy_from_slice(&last[..end - start]);
+    }
+    true
+}
+
+/// T(`number`) from the block before it.
+fn output_block(mac: &HmacSha256, before: &[u8], info: &[u8], number: u8) -> [u8; 32]
+    ensures {
+        (prk : List ℕ) → specs.Keyed mac.now prk [] → length before.now ≤ 32 → length info.now ≤ 2 ^ 61 - 98
+        → result ≡ rfc2104.hmac prk (before.now ++ info.now ++ [ number ])
+    }
+{
+    let mut mac = *mac;
+    mac.update(before);
+    mac.update(info);
+    mac.update(&[number]);
+    mac.finalize()
+}

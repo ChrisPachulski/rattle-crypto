@@ -1,0 +1,174 @@
+-- Facts about RFC 8017's conversions and its encoding.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use leb, ltb
+from native.List use get_elem?, get_or, length, length-append, replicate
+from native.Nat use add-mul-mod_self_right, mul-le-mul_right, mul_assoc, pow-add, pow-suc
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use ◌↔◌
+from std.Option use none, some, some-injective
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+from Rattle.crypto_fips180.specs.Sha256 use max_input_length, sha256
+from Rattle.crypto_rfc8017.specs.Rsa use EMSA_PKCS1_v1_5_ENCODE, I2OSP, OS2IP, RSAVP1, Valid, digits, sha256_prefix
+
+-- Every octet is below 256, as the facts of a `[u8]` say it.
+abbrev pub Octets : List ℕ → Type 0
+Octets xs = (i x : ℕ) → get_elem? xs i ≡ some x → x < 256
+
+pub OS2IP-append : (xs ys : List ℕ) → OS2IP (xs ++ ys) ≡ OS2IP xs * 256 ^ length ys + OS2IP ys
+OS2IP-append [] ys = omega
+OS2IP-append (x ∷ xs) ys =
+    let p : 256 ^ length (xs ++ ys) ≡ 256 ^ length xs * 256 ^ length ys =
+        ap (λ k. 256 ^ k) (length-append xs ys) ∙ pow-add 256 (length xs) (length ys) in
+    ap₂ (λ a b. x * a + b) p (OS2IP-append xs ys) ∙ omega
+
+pub OS2IP-bound : (xs : List ℕ) → Octets xs → OS2IP xs < 256 ^ length xs
+OS2IP-bound [] o = omega
+OS2IP-bound (x ∷ xs) o =
+    let b = OS2IP-bound xs (λ i. o (suc i)) in
+    let h : x < 256 = o 0 x refl in
+    omega (b, mul-le-mul_right (256 ^ length xs) h, pow-suc 256 (length xs))
+
+-- The first octet of a string without leading zeros gives its size.
+pub OS2IP-least : (xs : List ℕ) (k : ℕ) → length xs ≡ suc k → 1 ≤ get_or xs 0 0 → 256 ^ k ≤ OS2IP xs
+OS2IP-least [] k e h = absurd omega
+OS2IP-least (x ∷ xs) k e h =
+    let p : 256 ^ length xs ≡ 256 ^ k = ap (λ j. 256 ^ j) {x = length xs} {y = k} omega in
+    omega (p, mul-le-mul_right (256 ^ length xs) h)
+
+-- ── I2OSP and OS2IP undo each other ───────────────────────────────────────────────────────────
+
+-- Only what is below 256^i matters for the lowest i octets.
+digits-low : (i d q r : ℕ) → digits (q * 256 ^ (i + d) + r) i ≡ digits r i
+digits-low zero d q r = refl
+digits-low (suc i) d q r =
+    let P = 256 ^ i in
+    let split : 256 ^ (suc i + d) ≡ 256 ^ d * 256 * P =
+        ap (λ k. 256 ^ k) {x = suc i + d} {y = d + suc i} omega ∙ pow-add 256 d (suc i)
+          ∙ ap (λ z. 256 ^ d * z) (pow-suc 256 i) ∙ omega in
+    let high : q * 256 ^ (suc i + d) + r ≡ r + (q * 256 ^ d * 256) * P =
+        ap (λ z. q * z + r) split ∙ omega in
+    let positive : 0 < P = omega in
+    let head : (q * 256 ^ (suc i + d) + r) / P % 256 ≡ r / P % 256 =
+        ap (λ z. z / P % 256) high
+          ∙ ap (λ z. z % 256) (native.Nat.add-mul-div_right r (q * 256 ^ d * 256) positive)
+          ∙ omega in
+    let same : 256 ^ (suc i + d) ≡ 256 ^ (i + suc d) = ap (λ k. 256 ^ k) {x = suc i + d} {y = i + suc d} omega in
+    ap₂ (λ a b. a ∷ b) head (ap (λ z. digits (q * z + r) i) same ∙ digits-low i (suc d) q r)
+
+pub digits-OS2IP : (xs : List ℕ) → Octets xs → digits (OS2IP xs) (length xs) ≡ xs
+digits-OS2IP [] o = refl
+digits-OS2IP (x ∷ xs) o =
+    let P = 256 ^ length xs in
+    let r = OS2IP xs in
+    let below : r < P = OS2IP-bound xs (λ i. o (suc i)) in
+    let h : x < 256 = o 0 x refl in
+    let positive : 0 < P = omega in
+    let head : (x * P + r) / P % 256 ≡ x =
+        let turn : x * P + r ≡ r + x * P = omega in
+        ap (λ z. z / P % 256) turn
+          ∙ ap (λ z. z % 256) (native.Nat.add-mul-div_right r x positive)
+          ∙ ap (λ z. (z + x) % 256) (native.Nat.div-eq_of_lt below)
+          ∙ omega in
+    let j : length xs + 0 ≡ length xs = omega in
+    ap₂ (λ a b. a ∷ b) head
+      (ap (λ k. digits (x * 256 ^ k + r) (length xs)) (sym j) ∙ digits-low (length xs) 0 x r
+        ∙ digits-OS2IP xs (λ i. o (suc i)))
+
+pub OS2IP-digits : (x k : ℕ) → OS2IP (digits x k) ≡ x % 256 ^ k
+OS2IP-digits x zero = omega
+OS2IP-digits x (suc k) =
+    let P = 256 ^ k in
+    let l : 256 ^ length (digits x k) ≡ P = ap (λ j. 256 ^ j) (length-digits x k) in
+    ap₂ (λ a b. x / P % 256 * a + b) l (OS2IP-digits x k) ∙ sym (split x P omega)
+      ∙ ap (λ z. x % z) (sym (pow-suc 256 k))
+  where
+    length-digits : (x k : ℕ) → length (digits x k) ≡ k
+    length-digits x zero = refl
+    length-digits x (suc k) = ap suc (length-digits x k)
+    split : (x P : ℕ) → 0 < P → x % (P * 256) ≡ x / P % 256 * P + x % P
+    split x P h =
+        let q = x / P in
+        let e1 : x ≡ P * q + x % P = sym (native.Nat.div-add-mod x P) in
+        let e2 : q ≡ 256 * (q / 256) + q % 256 = omega in
+        let e3 : x ≡ (q % 256 * P + x % P) + (q / 256) * (P * 256) = omega only (e1, ap (λ z. P * z) e2) in
+        let room : suc (q % 256) ≤ 256 = omega in
+        let small : q % 256 * P + x % P < P * 256 =
+            let a : suc (q % 256) * P ≤ 256 * P = mul-le-mul_right P room in
+            omega (a, native.Nat.mod-lt x h) in
+        ap (λ z. z % (P * 256)) e3 ∙ add-mul-mod_self_right (q % 256 * P + x % P) (q / 256) (P * 256)
+          ∙ native.Nat.mod-eq_of_lt small
+
+true-if : (a b : ℕ) → a < b → ltb a b ≡ true
+true-if a b h = grind
+
+pub I2OSP-fits : (x k : ℕ) → x < 256 ^ k → I2OSP x k ≡ some (digits x k)
+I2OSP-fits x k h = ap (λ t. cond t (some (digits x k)) none) (true-if x (256 ^ k) h)
+
+-- A number converts to an octet string just if the string converts to it.
+pub converts : (x : ℕ) (EM : List ℕ) → Octets EM → x < 256 ^ length EM →
+    (I2OSP x (length EM) ≡ some EM) ↔ (x ≡ OS2IP EM)
+converts x EM o h =
+    let k = length EM in
+    let fits = I2OSP-fits x k h in
+    (λ e.
+      let d : digits x k ≡ EM = some-injective (digits x k) EM (sym fits ∙ e) in
+      sym (native.Nat.mod-eq_of_lt h) ∙ sym (OS2IP-digits x k) ∙ ap OS2IP d,
+     λ e. fits ∙ ap some (ap (λ z. digits z k) e ∙ digits-OS2IP EM o))
+
+-- ── The encoding ──────────────────────────────────────────────────────────────────────────────
+
+-- What the encoding is when nothing is too long or too short, for a hash value H of 32 octets.
+pub encodes : (M H : List ℕ) (k : ℕ) → H ≡ sha256 M → length H ≡ 32 → length M ≤ 2 ^ 61 - 1 → 62 ≤ k →
+    EMSA_PKCS1_v1_5_ENCODE M k ≡ some ([ 0, 1 ] ++ replicate (k - 54) 255 ++ [ 0 ] ++ (sha256_prefix ++ H))
+encodes M H k e l m h =
+    ap (λ D. cond (leb (length M) max_input_length)
+        (cond (ltb k (length (sha256_prefix ++ D) + 11)) none
+          (some ([ 0, 1 ] ++ replicate (k - length (sha256_prefix ++ D) - 3) 255 ++ [ 0 ] ++ (sha256_prefix ++ D)))) none)
+      (sym e)
+    ∙ shape (length (sha256_prefix ++ H)) (length-append sha256_prefix H ∙ omega)
+  where
+    shape : (t : ℕ) → t ≡ 51 →
+        cond (leb (length M) max_input_length)
+          (cond (ltb k (t + 11)) none
+            (some ([ 0, 1 ] ++ replicate (k - t - 3) 255 ++ [ 0 ] ++ (sha256_prefix ++ H)))) none
+        ≡ some ([ 0, 1 ] ++ replicate (k - 54) 255 ++ [ 0 ] ++ (sha256_prefix ++ H))
+    shape t et =
+        let a : leb (length M) max_input_length ≡ true = grind in
+        let b : ltb k (t + 11) ≡ false = grind in
+        let c : k - t - 3 ≡ k - 54 = omega in
+        rw (a, b, c) refl
+
+-- ── The verification as a whole ───────────────────────────────────────────────────────────────
+
+-- Once the signature is as long as the modulus and its number below the modulus's, the RFC's steps
+-- come down to one equation.
+pub valid-iff : (n e M S : List ℕ) → length S ≡ length n → OS2IP S < OS2IP n →
+    Valid n e M S ↔ (I2OSP (OS2IP S ^ OS2IP e % OS2IP n) (length n) ≡ EMSA_PKCS1_v1_5_ENCODE M (length n))
+      × ((EM : List ℕ) × (EMSA_PKCS1_v1_5_ENCODE M (length n) ≡ some EM))
+valid-iff n e M S l h =
+    let N = OS2IP n in let E = OS2IP e in let s = OS2IP S in
+    let opens : RSAVP1 N E s ≡ some (s ^ E % N) = ap (λ t. cond t (some (s ^ E % N)) none) (true-if s N h) in
+    (λ v.
+      let m : s ^ E % N ≡ v.m = some-injective (s ^ E % N) v.m (sym opens ∙ v.verification) in
+      (ap (λ z. I2OSP z (length n)) m ∙ v.conversion ∙ sym v.encoding, (v.EM, v.encoding)),
+     λ p. record {
+       length_checking = l;
+       m = s ^ E % N;
+       verification = opens;
+       EM = p.1.0;
+       conversion = p.0 ∙ p.1.1;
+       encoding = p.1.1;
+     })
+
+-- One octet more of padding.
+pub padded : (front : List ℕ) (i i' x : ℕ) → i' ≡ suc i →
+    front ++ replicate i x ++ [ x ] ≡ front ++ replicate i' x
+unfolding replicate
+padded front i i' x n =
+    let one : [ x ] ≡ replicate 1 x = refl in
+    append_assoc front (replicate i x) [ x ]
+      ∙ ap (λ l. front ++ (replicate i x ++ l)) one
+      ∙ ap (λ l. front ++ l) (native.List.replicate-append-replicate i 1 x)
+      ∙ ap (λ k. front ++ replicate k x) {x = i + 1} {y = i'} omega

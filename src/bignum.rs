@@ -85,10 +85,6 @@ impl Modulus {
         modulus
     }
 
-    pub(crate) fn limbs(&self) -> &[u64] {
-        self.limbs.as_slice()
-    }
-
     fn double(&self, number: &mut [u64]) {
         let mut carry: u64 = 0;
         for limb in number.iter_mut() {
@@ -200,7 +196,7 @@ mod tests {
             let mut p = vec![0xffu8; bits.div_ceil(8)];
             p[0] >>= p.len() * 8 - bits;
             let modulus = Modulus::new(from_bytes(p.as_slice()));
-            let mut base = vec![0u64; modulus.limbs().len()];
+            let mut base = vec![0u64; modulus.limbs.len()];
             for (i, limb) in base.iter_mut().enumerate() {
                 *limb = 0x9e37_79b9_7f4a_7c15u64.rotate_left(i as u32 * 7) >> 1;
             }

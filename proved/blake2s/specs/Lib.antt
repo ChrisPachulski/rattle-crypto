@@ -1,0 +1,45 @@
+-- What the contracts of src/ name, as `specs.NAME`, beyond the RFC's definition.
+
+from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌+◌, ◌^◌
+from Rattle.crypto_rfc7693.specs.Blake2s use blake2s, rotr
+from Rattle.crypto_rfc7693.specs.Lemmas.Mixing use mixed
+from native.List use get_or
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- The state has a digest of nn bytes, and has taken the message m: whatever comes after m, its
+-- digest will be RFC 7693's of the whole.
+abbrev pub Absorbed : (state : ℕ × (List ℕ → List ℕ)) (nn : ℕ) (m : List ℕ) → Type 0
+Absorbed state nn m = (state.0 ≡ nn) × ((rest : List ℕ) → state.1 rest ≡ blake2s nn [] (m ++ rest))
+
+-- ---- Rows of four words
+
+abbrev pub at : List ℕ → ℕ → ℕ
+at row i = get_or row i 0
+
+abbrev pub each : (ℕ → ℕ → ℕ) → (a b : List ℕ) → List ℕ
+each f a b = [ f (at a 0) (at b 0), f (at a 1) (at b 1), f (at a 2) (at b 2), f (at a 3) (at b 3) ]
+
+abbrev pub add : (a b : List ℕ) → List ℕ
+add a b = each (λ x y. (x + y) % 2 ^ 32) a b
+
+abbrev pub add3 : (a b x : List ℕ) → List ℕ
+add3 a b x = [
+  (at a 0 + at b 0 + at x 0) % 2 ^ 32, (at a 1 + at b 1 + at x 1) % 2 ^ 32,
+  (at a 2 + at b 2 + at x 2) % 2 ^ 32, (at a 3 + at b 3 + at x 3) % 2 ^ 32
+]
+
+abbrev pub xor_rotate : ℕ → (a b : List ℕ) → List ℕ
+xor_rotate n a b = each (λ x y. rotr (bit_xor x y) n) a b
+
+-- The four words that G makes of column i of the rows.
+abbrev pub column : (a b c d x y : List ℕ) (i : ℕ) → ℕ × ℕ × ℕ × ℕ
+column a b c d x y i = mixed (at a i) (at b i) (at c i) (at d i) (at x i) (at y i)
+
+abbrev pub mixes : (a b c d x y : List ℕ) → List ℕ × List ℕ × List ℕ × List ℕ
+mixes a b c d x y =
+  let w0 = column a b c d x y 0 in
+  let w1 = column a b c d x y 1 in
+  let w2 = column a b c d x y 2 in
+  let w3 = column a b c d x y 3 in
+  ([ w0.0, w1.0, w2.0, w3.0 ], [ w0.1, w1.1, w2.1, w3.1 ], [ w0.2, w1.2, w2.2, w3.2 ], [ w0.3, w1.3, w2.3, w3.3 ])

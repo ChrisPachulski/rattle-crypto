@@ -1,0 +1,111 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Ulid ⦃this_target : ThisTarget⦄ where
+
+-- ULIDs: src/ulid.rt.
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from RattleGenerated.Prelude use Ok
+from RattleLanguage.Target use address_space
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_at
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+use Rattle.crypto_ids.crate.needs as needs
+from Rattle.crypto_ids.crate.proofs.Texts use
+    at_base32, base32-bound, base32-injective, base32-next, big_endian-bytes, drop_written, length-base32, mapped,
+    number-injective, read, symbol_of_value, value_of_symbol
+from Rattle.crypto_ids.specs use alphabet, base32, upper, upper_byte, value32
+from native.List use drop, get_or, length, replicate, set, take, take_of_length-le
+from std.List use List, [], append-nil, append_assoc, map-append, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub ulid-encode-loop-at-init {𝓁} : needs.ulid-encode-loop-at-init-goal {𝓁}
+unfolding replicate
+ulid-encode-loop-at-init known = (omega, append-nil (base32 26 known.args.ulid))
+
+pub ulid-encode-loop-at-preserved {𝓁} : needs.ulid-encode-loop-at-preserved-goal {𝓁}
+ulid-encode-loop-at-preserved known =
+    let at = known.at.result in
+    let n = known.loop-at.left in
+    let text = known.loop-at.text in
+    let s = known.element-value.value in
+    let inside : suc at ≤ 26 = omega (known.at.is, known.loop-at-test.is, known.loop-at.invariant.0) in
+    let before : known.loop-at.at ≡ suc at = omega (known.at.is, known.loop-at-test.is) in
+    let symbol : get_or alphabet (n % 32) 0 ≡ s = read alphabet (n % 32) s known.element-value.is in
+    (omega only inside,
+      ap₂ (λ m l. base32 at m ++ l) known.left.is
+          (drop_written text at s (omega (inside, known.ranges-loop-at.text-length)))
+        ∙ ap (λ x. base32 at (n / 32) ++ x ∷ drop (suc at) text) (sym symbol)
+        ∙ sym (append_assoc (base32 at (n / 32)) [ get_or alphabet (n % 32) 0 ] (drop (suc at) text))
+        ∙ rw before at known.loop-at.invariant.1)
+
+pub ulid-decode-returns-clause-found {𝓁} : needs.ulid-decode-returns-clause-found-goal {𝓁}
+ulid-decode-returns-clause-found known n is =
+    let t = known.args.text.now in
+    let all : known.loop-i.i ≡ 26 = omega in
+    let it = rw all at known.loop-i.invariant in
+    let len : length t ≤ 26 = omega (known.len.ensures.value, known.if-len-ne26.is) in
+    let same : n ≡ known.loop-i.number = grind_qf only is in
+    (it.0, ap upper (sym (take_of_length-le t {i = 26} len)) ∙ it.1, same ∙ it.2)
+
+pub ulid-decode-returns-then-digit-gt31-clause-every {𝓁} : needs.ulid-decode-returns-then-digit-gt31-clause-every-goal {𝓁}
+ulid-decode-returns-then-digit-gt31-clause-every known m _ is =
+    let i = known.loop-i.i in
+    let c = known.element-text.value in
+    let some_digit = at_base32 26 m i known.loop-i-test.is in
+    let same = value_of_symbol c some_digit.0 known.ranges-text.value some_digit.1
+      (sym (mapped upper_byte known.args.text.now i c known.element-text.is)
+        ∙ ap (λ l. get_or l i 0) is ∙ some_digit.2) in
+    absurd (omega (same, some_digit.1, known.value-digit.ensures.value, known.if-digit-gt31.is))
+
+wrapped : (m d n : ℕ) → n ≡ m % 2 ^ 128 → d < 32
+    → n % 10633823966279326983230456482242756608 * 32 + d ≡ (m * 32 + d) % 2 ^ 128
+wrapped m d n is small = omega
+
+pub ulid-decode-loop-i-preserved {𝓁} : needs.ulid-decode-loop-i-preserved-goal {𝓁}
+ulid-decode-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let t = known.args.text.now in
+    let c = known.element-text.value in
+    let d = known.value-digit.result in
+    let before = known.loop-i.invariant in
+    let m = before.0 in
+    let next : (i + 1) % address_space known.target ≡ suc i = grind_qf in
+    let small : d < 32 = omega known.if-digit-gt31.is in
+    let less : value32 c < 32 = omega (small, known.value-digit.ensures.value) in
+    let symbol : upper_byte c ≡ get_or alphabet d 0 =
+      symbol_of_value c known.ranges-text.value less ∙ ap (λ n. get_or alphabet n 0) (sym known.value-digit.ensures.value) in
+    rw next (m * 32 + d,
+      ap upper (take_at t i known.element-text.is)
+        ∙ map-append upper_byte (take i t) [ c ]
+        ∙ ap₂ (λ l x. l ++ [ x ]) before.1 symbol
+        ∙ sym (base32-next i m d small),
+      known.number.is ∙ wrapped m d known.loop-i.number before.2 small,
+      base32-bound i m d before.3 small)
+
+pub ulid-decode-returns-clause-every {𝓁} : needs.ulid-decode-returns-clause-every-goal {𝓁}
+ulid-decode-returns-clause-every known m small is =
+    let t = known.args.text.now in
+    let all : known.loop-i.i ≡ 26 = omega in
+    let it = rw all at known.loop-i.invariant in
+    let len : length t ≤ 26 = omega (known.len.ensures.value, known.if-len-ne26.is) in
+    let same = base32-injective 26 it.0 m it.3 small
+      (sym it.1 ∙ ap upper (take_of_length-le t {i = 26} len) ∙ is) in
+    ap (λ n. Ok n) (it.2 ∙ ap (λ n. n % 2 ^ 128) same)
+
+number_again : (n : ℕ) → n < 2 ^ 128 → of_big_endian (big_endian 16 n) ≡ n
+number_again n small = omega only small
+
+pub ulid-decode_bytes-returns-clause-every {𝓁} : needs.ulid-decode_bytes-returns-clause-every-goal {𝓁}
+ulid-decode_bytes-returns-clause-every known m id small is bytes number =
+    let decoded = known.decode.ensures.every m small is in
+    elim known.match-decode.branch [
+    | inl way ↦
+      let n = way.in-Ok.field-0 in
+      let same : n ≡ m % 2 ^ 128 = grind_qf only (decoded, way.in-Ok.is) in
+      let fits : n < 2 ^ 128 = omega only same in
+      let made = way.to_be_bytes.ensures.value in
+      way.value-is ∙ ap (λ l. Ok l) (made
+        ∙ number-injective (big_endian 16 n) id (sym bytes.0) (big_endian-bytes 16 n) bytes.1
+            (number_again n fits ∙ same ∙ sym number))
+    | inr way ↦ absurd (grind_qf only (decoded, way.in-Err.is))
+    ]

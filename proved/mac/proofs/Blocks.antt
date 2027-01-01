@@ -1,0 +1,41 @@
+-- The blocks of HKDF-Expand in the output buffer: lemmas that cite no goal.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.List use
+    drop, drop-length, length, length-append, length-take_of_le, take, take-append, take-append_of_le, take-take, take_of_length-le
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- Block T, or as much of it as fits, written at s to e of okm, after the blocks B.
+pub block-written : (okm T B : List ℕ) (s e : ℕ) → s < length okm → length T ≡ 32 → length B ≡ s →
+    ((e ≡ length okm) × (length okm < s + 32)) ⊎ ((e ≡ s + 32) × (s + 32 ≤ length okm)) →
+    take s okm ≡ take (length okm) B →
+    take (s + 32) ((take s (take e okm) ++ take (e - s) T) ++ drop e okm) ≡ take (length okm) (B ++ T)
+block-written okm T B s e lt lT lB cases ih =
+    let L = length okm in
+    let se : (s ≤ e) × (e ≤ L) × (e - s ≤ 32) = elim cases [ inl c ↦ omega (c.0, c.1, lt) | inr c ↦ omega (c.0, c.1, lt) ] in
+    let m : min s e ≡ s = omega (se.0) in
+    let tt : take s (take e okm) ≡ take s okm = take-take s e okm ∙ ap (λ k. take k okm) m in
+    let P = take s okm ++ take (e - s) T in
+    let lx : length (take (e - s) T) ≡ e - s = length-take_of_le (e - s) T (omega (lT, se.2)) in
+    let lP : length P ≡ e =
+        length-append (take s okm) (take (e - s) T) ∙ omega (length-take_of_le s okm (omega lt), lx, se.0) in
+    let bound : L - length B ≡ L - s = ap (λ n. L - n) lB in
+    let right : take L (B ++ T) ≡ take s okm ++ take (L - s) T =
+        take-append L B T ∙ ap₂ (λ a n. a ++ take n T) (sym ih) bound in
+    ap (λ y. take (s + 32) ((y ++ take (e - s) T) ++ drop e okm)) tt
+      ∙ elim cases [
+          inl c ↦
+            let none : drop e okm ≡ [] = ap (λ n. drop n okm) (c.0) ∙ drop-length okm in
+            ap (λ y. take (s + 32) (P ++ y)) none
+              ∙ ap (take (s + 32)) (append-nil P)
+              ∙ take_of_length-le P {i = s + 32} (omega (lP, se.2, se.0))
+              ∙ ap (λ n. take s okm ++ take (n - s) T) (c.0)
+        | inr c ↦
+            take-append_of_le (s + 32) P (drop e okm) (omega (lP, c.0))
+              ∙ take_of_length-le P {i = s + 32} (omega (lP, c.0))
+              ∙ ap (λ y. take s okm ++ y)
+                  (take_of_length-le T {i = e - s} (omega (lT, c.0)) ∙ sym (take_of_length-le T {i = L - s} (omega (lT, c.1))))
+        ]
+      ∙ sym right

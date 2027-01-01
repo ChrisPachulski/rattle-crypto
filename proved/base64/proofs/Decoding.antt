@@ -1,0 +1,148 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Decoding ⦃this_target : ThisTarget⦄ where
+
+-- The decoder gives `specs.decode`.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+use Rattle.crypto_base64.crate.needs as needs
+from Rattle.crypto_base64.specs.Words use close_gaps, ends, little_endian, of_le, values_raw, wrongs_raw
+from Rattle.crypto_base64.specs.Rfc4648 use and_then, decode_from, unless
+from Rattle.crypto_base64.specs.Lemmas.Groups use bytes-of, nothing-first
+from Rattle.crypto_base64.specs.Lemmas.Steps use decode-more, stray-none
+from Rattle.crypto_base64.specs.Lemmas.Ends use
+    drop1, drop2, drop3, drop4-all, first-wrong, fourth-wrong, last-four, last-one, last-three, last-three-pad, last-two,
+    last-two-pad, last-two-pads, none-left, pad-before, second-wrong, third-wrong, val-small, value-right, value-wrong
+from Rattle.crypto_base64.specs.Lemmas.Turns use
+    eight-from, exact-of, group-turn, no-stray, part-of, renamed, stray-bad, stray-good, stray-pad
+from Rattle.crypto_base64.specs.Words use body
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+
+pub value-returns-clause-equal {𝓁} : needs.value-returns-clause-equal-goal {𝓁}
+value-returns-clause-equal known =
+    let url = known.args.url in
+    let c = known.args.c in
+    let e = known.ends_from.ensures.value in
+    let word = known.values-word.ensures.value ∙ ap (λ t. values_raw t (0x4141414141414100 + c)) e in
+    let wrong = known.values-word.ensures.wrong ∙ ap (λ t. wrongs_raw t (0x4141414141414100 + c)) e in
+    elim known.if-wrong-eq0.branch [
+      inl way ↦ way.value-is ∙ (ap (λ t. Some (bit_and t 255)) word ∙ value-right url c known.ranges.c (sym wrong ∙ way.if-wrong-eq0.is))
+    | inr way ↦ way.value-is ∙ value-wrong url c known.ranges.c (λ z. way.if-wrong-eq0.is (wrong ∙ z))
+    ]
+
+pub value-returns-clause-small {𝓁} : needs.value-returns-clause-small-goal {𝓁}
+value-returns-clause-small known v h = val-small known.args.url known.args.c v (sym (value-returns-clause-equal known) ∙ h)
+
+pub decode-blocks-init {𝓁} : needs.decode-blocks-init-goal {𝓁}
+decode-blocks-init known =
+    (omega, sym (ap (λ o. and_then (Ok o) (decode_from known.args.url known.args.mode 0 known.args.input.now)) known.with_capacity-out.ensures.value ∙ nothing-first _))
+
+pub decode-blocks-preserved {𝓁} : needs.decode-blocks-preserved-goal {𝓁}
+decode-blocks-preserved known =
+    let inv = known.blocks.invariant in
+    let i = known.blocks.i in
+    let l = known.args.input.now in
+    let url = known.args.url in
+    let n : known.len-n.result ≡ length l = known.len-n.ensures.value in
+    let test : 256 < known.len-n.result - i = known.blocks-test.is in
+    let part = known.index.ensures.value ∙ part-of l i 256 in
+    let good : body url (take 256 (drop i l)) ≡ Some (take 192 known.decode_words-bytes.result.0) =
+          ap (body url) (sym part) ∙ known.decode_words-bytes.ensures.value known.if-wrong-ne0.is in
+    ( omega (known.i.is, test)
+    , renamed url known.args.mode l _ _ _ _ _
+        (equal_appends known.extend_from_slice.ensures.value ∙ ap (λ t. known.blocks.out ++ t) known.index-2.ensures.value)
+        known.i.is (decode-more url known.args.mode l i 256 known.blocks.out _ _ (omega (n, test)) inv.1 good) )
+
+pub decode-rest-preserved {𝓁} : needs.decode-rest-preserved-goal {𝓁}
+decode-rest-preserved known =
+    let inv = known.rest.invariant in
+    let i = known.rest.i in
+    let l = known.args.input.now in
+    let url = known.args.url in
+    let n : known.len-n.result ≡ length l = known.len-n.ensures.value in
+    let test : 8 < known.len-n.result - i = known.rest-test.is in
+    let c = known.words_before-count.result in
+    let few : 8 * c < known.len-n.result - i = known.words_before-count.ensures.value.2 in
+    let part = known.index-3.ensures.value ∙ part-of l i (8 * c) in
+    let good : body url (take (8 * c) (drop i l)) ≡ Some (take (6 * c) known.decode_words-bytes-2.result.0) =
+          ap (body url) (sym part) ∙ known.decode_words-bytes-2.ensures.value known.if-wrong-ne0-2.is in
+    ( omega (known.i.is, few)
+    , renamed url known.args.mode l _ _ _ _ _
+        (equal_appends known.extend_from_slice-2.ensures.value ∙ ap (λ t. known.rest.out ++ t) known.index-4.ensures.value)
+        known.i.is (decode-more url known.args.mode l i (8 * c) known.rest.out _ _ (omega (n, few)) inv.1 good) )
+
+pub decode-groups-preserved {𝓁} : needs.decode-groups-preserved-goal {𝓁}
+decode-groups-preserved known =
+    let inv = known.groups.invariant in
+    let i = known.groups.i in
+    let l = known.args.input.now in
+    let n : known.len-n.result ≡ length l = known.len-n.ensures.value in
+    let test : 4 < known.len-n.result - i = known.groups-test.is in
+    ( omega (known.i.is, test)
+    , renamed known.args.url known.args.mode l _ _ _ _ _ (equal_appends known.extend_from_slice-in-Ok.ensures.value) known.i.is
+        (group-turn known.args.url known.args.mode l i _ _ _ _ known.groups.out _ (Ok known.in-Ok.field-0) (omega (n, test))
+          known.element-input.is known.element-input-2.is known.element-input-3.is known.element-input-4.is
+          (sym known.in-Ok.is ∙ known.full_group.ensures.value) inv.1) )
+
+pub decode-returns-in-Some-clause-exact {𝓁} : needs.decode-returns-in-Some-clause-exact-goal {𝓁}
+decode-returns-in-Some-clause-exact known =
+    let a = known.args in
+    exact-of a.url a.mode a.input.now (Err known.in-Some.field-0)
+      (ap (λ o. unless o (decode_from a.url a.mode 0 a.input.now)) (sym known.in-Some.is ∙ known.stray_last.ensures.value))
+
+pub decode-returns-in-Err {𝓁} : needs.decode-returns-in-Err-goal {𝓁}
+decode-returns-in-Err known =
+    let a = known.args in
+    let l = a.input.now in
+    let i = known.groups.i in
+    let n : known.len-n.result ≡ length l = known.len-n.ensures.value in
+    let test : 4 < known.len-n.result - i = known.groups-test.is in
+    no-stray a.url a.mode l (Err known.in-Err.field-0) (sym known.stray_last.ensures.value ∙ known.in-None.is)
+      (sym (group-turn a.url a.mode l i _ _ _ _ known.groups.out (decode_from a.url a.mode 0 l) (Err known.in-Err.field-0)
+        (omega (n, test)) known.element-input.is known.element-input-2.is known.element-input-3.is known.element-input-4.is
+        (sym known.in-Err.is ∙ known.full_group.ensures.value) known.groups.invariant.1))
+
+pub decode-returns-in-Err-clause-exact {𝓁} : needs.decode-returns-in-Err-clause-exact-goal {𝓁}
+decode-returns-in-Err-clause-exact known =
+    exact-of known.args.url known.args.mode known.args.input.now (Err known.in-Err.field-0) (decode-returns-in-Err known)
+
+pub decode-returns-clause-exact {𝓁} : needs.decode-returns-clause-exact-goal {𝓁}
+decode-returns-clause-exact known =
+    let a = known.args in
+    exact-of a.url a.mode a.input.now known.decode_last.result
+      (no-stray a.url a.mode a.input.now known.decode_last.result (sym known.stray_last.ensures.value ∙ known.in-None.is)
+        (known.decode_last.ensures.value ∙ sym known.groups.invariant.1))
+
+pub stray_last-returns-then-n-ne1 {𝓁} : needs.stray_last-returns-then-n-ne1-goal {𝓁}
+stray_last-returns-then-n-ne1 known =
+    sym (stray-none known.args.url 0 known.args.input.now
+      (λ h. known.if-n-ne1.is (ap (λ t. t % 4) known.len-n.ensures.value ∙ h)))
+
+pub stray_last-returns-then-last-eq61 {𝓁} : needs.stray_last-returns-then-last-eq61-goal {𝓁}
+stray_last-returns-then-last-eq61 known =
+    let l = known.args.input.now in
+    let n : known.len-n.result ≡ length l = known.len-n.ensures.value in
+    let one : known.len-n.result % 4 ≡ 1 = known.if-n-ne1.is in
+    stray-pad known.args.url l (known.len-n.result - 1) known.element-input.value (omega (n, one)) (omega (n, one))
+      known.element-input.is known.if-last-eq61.is
+
+pub stray_last-returns {𝓁} : needs.stray_last-returns-goal {𝓁}
+stray_last-returns known =
+    let url = known.args.url in
+    let l = known.args.input.now in
+    let n : known.len-n.result ≡ length l = known.len-n.ensures.value in
+    let one : known.len-n.result % 4 ≡ 1 = known.if-n-ne1.is in
+    let c = known.element-input.value in
+    elim known.match-value.branch [
+      inl way ↦ way.value-is ∙ stray-good url l (known.len-n.result - 1) c way.in-Some.field-0 (omega (n, one)) (omega (n, one))
+        known.element-input.is known.if-last-eq61.is (sym known.value.ensures.equal ∙ way.in-Some.is)
+    | inr way ↦ way.value-is ∙ stray-bad url l (known.len-n.result - 1) c (omega (n, one)) (omega (n, one))
+        known.element-input.is known.if-last-eq61.is (sym known.value.ensures.equal ∙ way.in-None.is)
+    ]

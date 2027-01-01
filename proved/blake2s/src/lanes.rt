@@ -1,0 +1,96 @@
+//! Four words at a time: everything that uses `std::simd`.
+
+use std::simd::u32x4;
+
+/// Four words of BLAKE2s's vector v.
+pub type Row = u32x4;
+
+#[inline(always)]
+pub fn row(w0: u32, w1: u32, w2: u32, w3: u32) -> Row
+    ensures { result ≡ [ w0, w1, w2, w3 ] }
+{
+    Row::from_array([w0, w1, w2, w3])
+}
+
+#[inline(always)]
+pub fn words(a: Row) -> [u32; 4]
+    ensures { result ≡ a }
+{
+    a.to_array()
+}
+
+/// Sums modulo 2^32.
+#[inline(always)]
+pub fn add(a: Row, b: Row) -> Row
+    ensures { result ≡ specs.add a b }
+{
+    a + b
+}
+
+/// Sums of three modulo 2^32.
+#[inline(always)]
+pub fn add3(a: Row, b: Row, x: Row) -> Row
+    ensures { result ≡ specs.add3 a b x }
+{
+    a + b + x
+}
+
+/// `a` ^ `b`, with each word of the result turned right by 16 bits.
+#[inline(always)]
+pub fn xor_rotate16(a: Row, b: Row) -> Row
+    ensures { result ≡ specs.xor_rotate 16 a b }
+{
+    let x = a ^ b;
+    (x >> Row::splat(16)) ^ (x << Row::splat(16))
+}
+
+/// `a` ^ `b`, with each word of the result turned right by 12 bits.
+#[inline(always)]
+pub fn xor_rotate12(a: Row, b: Row) -> Row
+    ensures { result ≡ specs.xor_rotate 12 a b }
+{
+    let x = a ^ b;
+    (x >> Row::splat(12)) ^ (x << Row::splat(20))
+}
+
+/// `a` ^ `b`, with each word of the result turned right by 8 bits.
+#[inline(always)]
+pub fn xor_rotate8(a: Row, b: Row) -> Row
+    ensures { result ≡ specs.xor_rotate 8 a b }
+{
+    let x = a ^ b;
+    (x >> Row::splat(8)) ^ (x << Row::splat(24))
+}
+
+/// `a` ^ `b`, with each word of the result turned right by 7 bits.
+#[inline(always)]
+pub fn xor_rotate7(a: Row, b: Row) -> Row
+    ensures { result ≡ specs.xor_rotate 7 a b }
+{
+    let x = a ^ b;
+    (x >> Row::splat(7)) ^ (x << Row::splat(25))
+}
+
+/// The words of `a`, from word 1 on and then round to the first.
+#[inline(always)]
+pub fn from_word1(a: Row) -> Row
+    ensures { result ≡ [ specs.at a 1, specs.at a 2, specs.at a 3, specs.at a 0 ] }
+{
+    a.rotate_elements_left::<1>()
+}
+
+/// The words of `a`, from word 2 on and then round to the first.
+#[inline(always)]
+pub fn from_word2(a: Row) -> Row
+    ensures { result ≡ [ specs.at a 2, specs.at a 3, specs.at a 0, specs.at a 1 ] }
+{
+    a.rotate_elements_left::<2>()
+}
+
+/// The words of `a`, from word 3 on and then round to the first.
+#[inline(always)]
+pub fn from_word3(a: Row) -> Row
+    ensures { result ≡ [ specs.at a 3, specs.at a 0, specs.at a 1, specs.at a 2 ] }
+{
+    a.rotate_elements_left::<3>()
+}

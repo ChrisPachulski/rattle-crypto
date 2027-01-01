@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# SHA-256, proved to compute //proved/fips180.
+rattle_library(
+    name = "crypto_sha256",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//proved/fips180:crypto_fips180",
+        "@rattle//library/std",
+    ],
+)

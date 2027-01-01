@@ -1,0 +1,158 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Compress256 ⦃this_target : ThisTarget⦄ where
+
+-- The compression function: each step is the standard's.
+
+from Rattle.crypto_sha256.crate.needs use
+    compress-big0-returns-goal, compress-big1-returns-goal, compress-block-returns-goal, compress-ch-returns-goal,
+    compress-compress-loop-i-preserved-goal, compress-compress-returns-goal, compress-maj-returns-goal,
+    compress-schedule-returns-goal, compress-small0-returns-goal, compress-small1-returns-goal, compress-word-returns-goal
+from Rattle.crypto_sha256.crate.proofs.Bytes256 use eta, window0
+from Rattle.crypto_sha256.crate.proofs.Unrolled256 use rounds256-window, take4, ws_next256-unrolled
+from Rattle.crypto_sha256.crate.proofs.Window256 use ws_next256-window256
+from Rattle.crypto_sha256.crate.proofs.Words use get-of
+from Rattle.crypto_sha256.crate.proofs.Words256 use Sigma0-code, Sigma1-code, ch-code, maj-code, sigma0-code, sigma1-code
+from Rattle.crypto_sha256.specs.Code256 use round256, rounds256, schedule256, window256, ws_next256
+from Rattle.crypto_fips180.specs.Sha256 use add_mod, k224_256, repeati, seq_map2, shuffle, update, update_multi, words_of_bytes
+from Rattle.crypto_fips180.specs.Lemmas.Multi256 use update_multi-append, update_multi-one
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from RattleLanguage.Target use address_space
+from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌≤◌
+from native.List use drop, drop-take, get_or, length, length-drop, length-take_of_le, take, take-add, take_of_length-le
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub compress-word-returns {𝓁} : compress-word-returns-goal {𝓁}
+compress-word-returns known =
+    let b = known.args.b.now in
+    let i = known.args.at in
+    let g0 = get-of b i known.element-b.value known.element-b.is in
+    let g1 = get-of b (i + 1) known.element-b-2.value known.element-b-2.is in
+    let g2 = get-of b (i + 2) known.element-b-3.value known.element-b-3.is in
+    let g3 = get-of b (i + 3) known.element-b-4.value known.element-b-4.is in
+    known.from_be_bytes.ensures.value.0
+      ∙ sym (ap of_big_endian (take4 b i known.requires ∙ ap₂ (λ x y. [ x, y, get_or b (i + 2) 0, get_or b (i + 3) 0 ]) g0 g1
+          ∙ ap₂ (λ x y. [ known.element-b.value, known.element-b-2.value, x, y ]) g2 g3))
+
+pub compress-ch-returns {𝓁} : compress-ch-returns-goal {𝓁}
+compress-ch-returns known = ch-code known.args.e known.args.f known.args.g known.ranges.e known.ranges.g
+
+pub compress-maj-returns {𝓁} : compress-maj-returns-goal {𝓁}
+compress-maj-returns known = maj-code known.args.a known.args.b known.args.c
+
+pub compress-big0-returns {𝓁} : compress-big0-returns-goal {𝓁}
+compress-big0-returns known =
+    ap₂ bit_xor known.rotate_right.ensures.value (ap₂ bit_xor known.rotate_right-2.ensures.value known.rotate_right-3.ensures.value)
+      ∙ Sigma0-code known.args.x known.ranges.x
+
+pub compress-big1-returns {𝓁} : compress-big1-returns-goal {𝓁}
+compress-big1-returns known =
+    ap₂ bit_xor known.rotate_right.ensures.value (ap₂ bit_xor known.rotate_right-2.ensures.value known.rotate_right-3.ensures.value)
+      ∙ Sigma1-code known.args.x known.ranges.x
+
+pub compress-small0-returns {𝓁} : compress-small0-returns-goal {𝓁}
+compress-small0-returns known =
+    ap₂ bit_xor known.rotate_right.ensures.value (ap (λ y. bit_xor y (known.args.x / 2 ^ 3)) known.rotate_right-2.ensures.value)
+      ∙ sigma0-code known.args.x known.ranges.x
+
+pub compress-small1-returns {𝓁} : compress-small1-returns-goal {𝓁}
+compress-small1-returns known =
+    ap₂ bit_xor known.rotate_right.ensures.value (ap (λ y. bit_xor y (known.args.x / 2 ^ 10)) known.rotate_right-2.ensures.value)
+      ∙ sigma1-code known.args.x known.ranges.x
+
+pub compress-schedule-returns {𝓁} : compress-schedule-returns-goal {𝓁}
+compress-schedule-returns known =
+    let w = known.args.w in
+    let g0 = get-of w 0 known.element-w.value known.element-w.is in
+    let g1 = get-of w 1 known.element-w-2.value known.element-w-2.is in
+    let g2 = get-of w 2 known.element-w-3.value known.element-w-3.is in
+    let g3 = get-of w 3 known.element-w-4.value known.element-w-4.is in
+    let g4 = get-of w 4 known.element-w-5.value known.element-w-5.is in
+    let g5 = get-of w 5 known.element-w-6.value known.element-w-6.is in
+    let g6 = get-of w 6 known.element-w-7.value known.element-w-7.is in
+    let g7 = get-of w 7 known.element-w-8.value known.element-w-8.is in
+    let g8 = get-of w 8 known.element-w-9.value known.element-w-9.is in
+    let g9 = get-of w 9 known.element-w-10.value known.element-w-10.is in
+    let g10 = get-of w 10 known.element-w-11.value known.element-w-11.is in
+    let g11 = get-of w 11 known.element-w-12.value known.element-w-12.is in
+    let g12 = get-of w 12 known.element-w-13.value known.element-w-13.is in
+    let g13 = get-of w 13 known.element-w-14.value known.element-w-14.is in
+    let g14 = get-of w 14 known.element-w-15.value known.element-w-15.is in
+    let g15 = get-of w 15 known.element-w-16.value known.element-w-16.is in
+    let E : w ≡ [ known.element-w.value, known.element-w-2.value, known.element-w-3.value, known.element-w-4.value, known.element-w-5.value, known.element-w-6.value, known.element-w-7.value, known.element-w-8.value, known.element-w-9.value, known.element-w-10.value, known.element-w-11.value, known.element-w-12.value, known.element-w-13.value, known.element-w-14.value, known.element-w-15.value, known.element-w-16.value ] =
+        eta 16 w known.ranges.w-length ∙ rw (g0, g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13, g14, g15) refl in
+    sym (ap ws_next256 E
+      ∙ ws_next256-unrolled known.element-w.value known.element-w-2.value known.element-w-3.value known.element-w-4.value known.element-w-5.value known.element-w-6.value known.element-w-7.value known.element-w-8.value known.element-w-9.value known.element-w-10.value known.element-w-11.value known.element-w-12.value known.element-w-13.value known.element-w-14.value known.element-w-15.value known.element-w-16.value
+          known.next-v0.result known.next-v1.result known.next-v2.result known.next-v3.result known.next-v4.result known.next-v5.result known.next-v6.result known.next-v7.result known.next-v8.result known.next-v9.result known.next-v10.result known.next-v11.result known.next-v12.result known.next-v13.result known.next-v14.result known.next-v15.result
+          known.next-v0.ensures.value known.next-v1.ensures.value known.next-v2.ensures.value known.next-v3.ensures.value known.next-v4.ensures.value known.next-v5.ensures.value known.next-v6.ensures.value known.next-v7.ensures.value known.next-v8.ensures.value known.next-v9.ensures.value known.next-v10.ensures.value known.next-v11.ensures.value known.next-v12.ensures.value known.next-v13.ensures.value known.next-v14.ensures.value known.next-v15.ensures.value)
+
+pub compress-block-returns {𝓁} : compress-block-returns-goal {𝓁}
+compress-block-returns known =
+    let b = known.args.b.now in
+    let s = known.args.s in
+    let blk = words_of_bytes 16 (take 64 b) in
+    let W = schedule256 b in
+    let H = known.sixteen-sd.result in
+    let wa = window0 b (omega known.requires) known.word.result known.word-2.result known.word-3.result known.word-4.result known.word-5.result known.word-6.result known.word-7.result known.word-8.result known.word-9.result known.word-10.result known.word-11.result known.word-12.result known.word-13.result known.word-14.result known.word-15.result known.word-16.result known.word.ensures.value known.word-2.ensures.value known.word-3.ensures.value known.word-4.ensures.value known.word-5.ensures.value known.word-6.ensures.value known.word-7.ensures.value known.word-8.ensures.value known.word-9.ensures.value known.word-10.ensures.value known.word-11.ensures.value known.word-12.ensures.value known.word-13.ensures.value known.word-14.ensures.value known.word-15.ensures.value known.word-16.ensures.value in
+    let wb : known.schedule-wb.result ≡ window256 W 1 = known.schedule-wb.ensures.value ∙ ap ws_next256 wa ∙ ws_next256-window256 blk 0 (omega) in
+    let wc : known.schedule-wc.result ≡ window256 W 2 = known.schedule-wc.ensures.value ∙ ap ws_next256 wb ∙ ws_next256-window256 blk 1 (omega) in
+    let wd : known.schedule-wd.result ≡ window256 W 3 = known.schedule-wd.ensures.value ∙ ap ws_next256 wc ∙ ws_next256-window256 blk 2 (omega) in
+    let sa : known.sixteen-sa.result ≡ repeati 16 (round256 W) s =
+        known.sixteen-sa.ensures.value ∙ ap (λ w. rounds256 (window256 k224_256 0) w s) wa ∙ rounds256-window W s 0 in
+    let sb : known.sixteen-sb.result ≡ repeati 32 (round256 W) s =
+        known.sixteen-sb.ensures.value ∙ ap₂ (rounds256 (window256 k224_256 1)) wb sa ∙ rounds256-window W s 1 in
+    let sc : known.sixteen-sc.result ≡ repeati 48 (round256 W) s =
+        known.sixteen-sc.ensures.value ∙ ap₂ (rounds256 (window256 k224_256 2)) wc sb ∙ rounds256-window W s 2 in
+    let sd : H ≡ shuffle s blk =
+        known.sixteen-sd.ensures.value ∙ ap₂ (rounds256 (window256 k224_256 3)) wd sc ∙ rounds256-window W s 3 in
+    let E : seq_map2 add_mod s H ≡ [ add_mod (get_or s 0 0) (get_or H 0 0), add_mod (get_or s 1 0) (get_or H 1 0), add_mod (get_or s 2 0) (get_or H 2 0), add_mod (get_or s 3 0) (get_or H 3 0), add_mod (get_or s 4 0) (get_or H 4 0), add_mod (get_or s 5 0) (get_or H 5 0), add_mod (get_or s 6 0) (get_or H 6 0), add_mod (get_or s 7 0) (get_or H 7 0) ] =
+        ap₂ (seq_map2 add_mod) (eta 8 s known.ranges.s-length) (eta 8 H known.sixteen-sd.range-length) in
+    let r0 : known.wrapping_add.result ≡ add_mod (get_or s 0 0) (get_or H 0 0) =
+        known.wrapping_add.ensures.value ∙ ap₂ add_mod (sym (get-of s 0 known.element-s.value known.element-s.is)) (sym (get-of H 0 known.element-sd.value known.element-sd.is)) in
+    let r1 : known.wrapping_add-2.result ≡ add_mod (get_or s 1 0) (get_or H 1 0) =
+        known.wrapping_add-2.ensures.value ∙ ap₂ add_mod (sym (get-of s 1 known.element-s-2.value known.element-s-2.is)) (sym (get-of H 1 known.element-sd-2.value known.element-sd-2.is)) in
+    let r2 : known.wrapping_add-3.result ≡ add_mod (get_or s 2 0) (get_or H 2 0) =
+        known.wrapping_add-3.ensures.value ∙ ap₂ add_mod (sym (get-of s 2 known.element-s-3.value known.element-s-3.is)) (sym (get-of H 2 known.element-sd-3.value known.element-sd-3.is)) in
+    let r3 : known.wrapping_add-4.result ≡ add_mod (get_or s 3 0) (get_or H 3 0) =
+        known.wrapping_add-4.ensures.value ∙ ap₂ add_mod (sym (get-of s 3 known.element-s-4.value known.element-s-4.is)) (sym (get-of H 3 known.element-sd-4.value known.element-sd-4.is)) in
+    let r4 : known.wrapping_add-5.result ≡ add_mod (get_or s 4 0) (get_or H 4 0) =
+        known.wrapping_add-5.ensures.value ∙ ap₂ add_mod (sym (get-of s 4 known.element-s-5.value known.element-s-5.is)) (sym (get-of H 4 known.element-sd-5.value known.element-sd-5.is)) in
+    let r5 : known.wrapping_add-6.result ≡ add_mod (get_or s 5 0) (get_or H 5 0) =
+        known.wrapping_add-6.ensures.value ∙ ap₂ add_mod (sym (get-of s 5 known.element-s-6.value known.element-s-6.is)) (sym (get-of H 5 known.element-sd-6.value known.element-sd-6.is)) in
+    let r6 : known.wrapping_add-7.result ≡ add_mod (get_or s 6 0) (get_or H 6 0) =
+        known.wrapping_add-7.ensures.value ∙ ap₂ add_mod (sym (get-of s 6 known.element-s-7.value known.element-s-7.is)) (sym (get-of H 6 known.element-sd-7.value known.element-sd-7.is)) in
+    let r7 : known.wrapping_add-8.result ≡ add_mod (get_or s 7 0) (get_or H 7 0) =
+        known.wrapping_add-8.ensures.value ∙ ap₂ add_mod (sym (get-of s 7 known.element-s-8.value known.element-s-8.is)) (sym (get-of H 7 known.element-sd-8.value known.element-sd-8.is)) in
+    rw (r0, r1, r2, r3, r4, r5, r6, r7) (sym E)
+      ∙ ap (seq_map2 add_mod s) sd
+      ∙ ap (update s) (take_of_length-le b {i = 64} (omega known.requires))
+
+pub compress-compress-loop-i-preserved {𝓁} : compress-compress-loop-i-preserved-goal {𝓁}
+compress-compress-loop-i-preserved known =
+    let b = known.args.blocks.now in
+    let st0 = known.args.state.old in
+    let i = known.loop-i.i in
+    let front = take (64 * i) b in
+    let blk = take 64 (drop (64 * i) b) in
+    let lb : 64 * i + 64 ≤ length b = omega (known.requires, known.count.is, known.len.ensures.value, known.loop-i-test.is) in
+    let lblk : length blk ≡ 64 = length-take_of_le 64 (drop (64 * i) b) (omega (length-drop (64 * i) b, lb)) in
+    let lfront : length front % 64 ≡ 0 = omega (length-take_of_le (64 * i) b (omega lb)) in
+    let nx : (i + 1) % address_space known.target ≡ i + 1 =
+        rw known.wide_words.address_space (omega (known.loop-i-test.is, known.count.is, known.len.ensures.value, known.ranges.blocks-length, known.wide_words.address_space)) in
+    let tk : take (64 * ((i + 1) % address_space known.target)) b ≡ front ++ blk =
+        ap (λ n. take n b) (omega nx) ∙ take-add (64 * i) 64 b in
+    let n0 : i * 64 ≡ 64 * i = omega in
+    let n1 : i * 64 + 64 - i * 64 ≡ 64 = omega in
+    let ix : known.index.result.now ≡ blk =
+        known.index.ensures.value ∙ drop-take (i * 64) (i * 64 + 64) b ∙ ap₂ (λ n m. take n (drop m b)) n1 n0 in
+    known.block-s.ensures.value
+      ∙ ap₂ update known.loop-i.invariant ix
+      ∙ sym (update_multi-one (update_multi st0 front) blk lblk)
+      ∙ sym (update_multi-append st0 front blk lfront)
+      ∙ ap (update_multi st0) (sym tk)
+
+pub compress-compress-returns {𝓁} : compress-compress-returns-goal {𝓁}
+compress-compress-returns known =
+    let b = known.args.blocks.now in
+    let all : length b ≤ 64 * known.loop-i.i = omega (known.requires, known.count.is, known.len.ensures.value, known.loop-i-test.is) in
+    known.end-state ∙ known.loop-i.invariant ∙ ap (update_multi known.args.state.old) (take_of_length-le b all)

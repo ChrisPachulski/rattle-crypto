@@ -1,0 +1,24 @@
+-- Written for rattle-crypto, 2027-01-01.
+
+-- Four groups of planes side by side, as `src/wide.rt` holds them: lane `i` of each vector belongs to group `i`.
+from Prim.Native.Nat use bit_and, bit_or, ℕ, ◌*◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.crypto_aead.specs.Bytes use at
+from native.List use drop, take
+from std.List use List, map
+
+abbrev pub lane : (i : ℕ) (planes : List (List ℕ)) → List ℕ
+lane i planes = map (λ vector. at vector i) planes
+
+abbrev pub EachLane : (ℕ → Type 0) → Type 0
+EachLane Holds = (i : ℕ) → i < 4 → Holds i
+
+-- The four blocks of a group.
+abbrev pub group : (i : ℕ) (blocks : List ℕ) → List ℕ
+group i blocks = take 4 (drop (4 * i) blocks)
+
+-- Every other byte of a word, from the lowest on, as `gather` computes them.
+unfoldable pub packed : ℕ → ℕ
+packed word =
+    let bytes = bit_and word 0x00ff00ff00ff00ff in
+    let halves = bit_and (bit_or bytes (bytes / 2 ^ 8)) 0x0000ffff0000ffff in
+    bit_and (bit_or halves (halves / 2 ^ 16)) 0xffffffff

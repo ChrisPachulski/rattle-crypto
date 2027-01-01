@@ -190,3 +190,60 @@ fn equality() {
     assert!(equal > 10_000 && equal < 40_000);
     compared("ct_eq", 50_000, seed);
 }
+
+/// RFC 7693, appendix E: a hash over hashes of many lengths.
+#[test]
+fn rfc_7693_self_test() {
+    fn sequence(len: usize, seed: u32) -> Vec<u8> {
+        let mut a = 0xDEAD_4BADu32.wrapping_mul(seed);
+        let mut b: u32 = 1;
+        let mut out = Vec::new();
+        for _ in 0..len {
+            let t = a.wrapping_add(b);
+            a = b;
+            b = t;
+            out.push((t >> 24) as u8);
+        }
+        out
+    }
+    fn hash(data: &[u8], len: usize) -> Vec<u8> {
+        use rattle_crypto::blake2::digest::{Update, VariableOutput};
+        let mut hash = rattle_crypto::blake2::Blake2sVar::new(len).unwrap();
+        hash.update(data);
+        let mut out = vec![0u8; len];
+        hash.finalize_variable(&mut out).unwrap();
+        out
+    }
+    /// Our library takes no key, so the blake2 crate does this half.
+    fn keyed(key: &[u8], data: &[u8]) -> Vec<u8> {
+        use blake2::Blake2sMac;
+        use blake2::digest::consts::{U16, U20, U28, U32};
+        use blake2::digest::{FixedOutput, KeyInit, Update};
+        macro_rules! mac {
+            ($size:ty) => {{
+                let mut mac = <Blake2sMac<$size> as KeyInit>::new_from_slice(key).unwrap();
+                mac.update(data);
+                mac.finalize_fixed().to_vec()
+            }};
+        }
+        match key.len() {
+            16 => mac!(U16),
+            20 => mac!(U20),
+            28 => mac!(U28),
+            _ => mac!(U32),
+        }
+    }
+    let mut all = Vec::new();
+    for out_len in [16usize, 20, 28, 32] {
+        for in_len in [0usize, 3, 64, 65, 255, 1024] {
+            let data = sequence(in_len, in_len as u32);
+            all.extend(hash(&data, out_len));
+            all.extend(keyed(&sequence(out_len, out_len as u32), &data));
+        }
+    }
+    let hex: String = hash(&all, 32).iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(
+        hex,
+        "6a411f08ce25adcdfb02aba641451cec53c598b24f4fc787fbdc88797f4c1dfe"
+    );
+}

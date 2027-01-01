@@ -1,4 +1,4 @@
-//! HKDF (RFC 5869), with the names of the `hkdf` crate.
+//! HKDF (RFC 5869), with the names of the `hkdf` crate. `proved/mac` computes it.
 
 use std::fmt;
 
@@ -61,24 +61,11 @@ impl<D: Digest> Hkdf<D> {
     }
 
     pub fn expand(&self, info: &[u8], okm: &mut [u8]) -> Result<(), InvalidLength> {
-        if okm.len() > 255 * 32 {
-            return Err(InvalidLength);
+        if self.hmac.expand(info, okm) {
+            Ok(())
+        } else {
+            Err(InvalidLength)
         }
-        let mut previous: Option<Output> = None;
-        let mut counter: u8 = 0;
-        for block in okm.chunks_mut(32) {
-            counter += 1;
-            let mut mac = self.hmac.clone();
-            if let Some(output) = previous {
-                mac.absorb(output.as_slice());
-            }
-            mac.absorb(info);
-            mac.absorb(&[counter]);
-            let output = mac.tag();
-            block.copy_from_slice(&output.as_slice()[..block.len()]);
-            previous = Some(output);
-        }
-        Ok(())
     }
 }
 

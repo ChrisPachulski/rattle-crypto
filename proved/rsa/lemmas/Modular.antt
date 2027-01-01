@@ -1,0 +1,105 @@
+-- Arithmetic modulo an odd number, and the inverse that Montgomery's method needs.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∣◌, ◌≤◌
+from native.Nat use
+    add-mul-mod_self_left, div-add-mod, dvd-mul_right, mod-eq-zero_of_dvd, mod-mod_of_dvd, mod-mul-mod, mul-mod,
+    mul_assoc, pow-add, pow-le-pow_right, pow-succ', pow-suc
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.crypto_rsa.specs.Limbs use word
+
+pub whole : (a m : ℕ) → a % m ≡ 0 → a ≡ m * (a / m)
+whole a m e = sym (div-add-mod a m) ∙ ap (λ r. m * (a / m) + r) e ∙ (omega)
+
+-- ── Congruences ───────────────────────────────────────────────────────────────────────────────
+
+pub mul-cong : (n : ℕ) {a b c d : ℕ} → a % n ≡ b % n → c % n ≡ d % n → (a * c) % n ≡ (b * d) % n
+mul-cong n {a} {b} {c} {d} p q = mul-mod a c n ∙ ap₂ (λ x y. x * y % n) p q ∙ sym (mul-mod b d n)
+
+pub pow-cong : (n : ℕ) {a b : ℕ} → a % n ≡ b % n → (k : ℕ) → (a ^ k) % n ≡ (b ^ k) % n
+pow-cong n {a} {b} p zero = let u : a ^ 0 ≡ b ^ 0 = omega in ap (λ x. x % n) u
+pow-cong n {a} {b} p (suc k) =
+    ap (λ x. x % n) (pow-suc a k) ∙ mul-cong n (pow-cong n p k) p ∙ ap (λ x. x % n) (sym (pow-suc b k))
+
+-- `c` can be taken away from both sides, modulo `n`.
+abbrev pub Cancels : (n c : ℕ) → Type 0
+Cancels n c = (x y : ℕ) → (c * x) % n ≡ (c * y) % n → x % n ≡ y % n
+
+pub cancels-two : (n : ℕ) → n % 2 ≡ 1 → Cancels n 2
+cancels-two n odd x y e =
+    let h = (n + 1) / 2 in
+    let split : h * 2 ≡ n + 1 = omega odd in
+    let back : (z : ℕ) → (h * (2 * z)) % n ≡ z % n = λ z.
+        ap (λ w. w % n) (sym (mul_assoc h 2 z) ∙ ap (λ w. w * z) split ∙ (omega)) ∙ add-mul-mod_self_left z n z in
+    sym (back x) ∙ mul-cong n {a = h} {b = h} refl e ∙ back y
+
+pub cancels-pow : (n c : ℕ) → Cancels n c → (k : ℕ) → Cancels n (c ^ k)
+cancels-pow n c one zero x y e = ap (λ w. w % n) (omega) ∙ e ∙ ap (λ w. w % n) (omega)
+cancels-pow n c one (suc k) x y e =
+    let turn : (z : ℕ) → c ^ suc k * z ≡ c * (c ^ k * z) = λ z.
+        ap (λ w. w * z) (pow-succ' c k) ∙ mul_assoc c (c ^ k) z in
+    cancels-pow n c one k x y
+      (one (c ^ k * x) (c ^ k * y) (ap (λ w. w % n) (sym (turn x)) ∙ e ∙ ap (λ w. w % n) (turn y)))
+
+-- R = 2^(64 k) can be cancelled modulo an odd number.
+pub cancels-word : (n k : ℕ) → n % 2 ≡ 1 → Cancels n (word ^ k)
+cancels-word n k odd = cancels-pow n word (cancels-pow n 2 (cancels-two n odd) 64) k
+
+-- ── -1 / low modulo 2^64, by Newton's method ──────────────────────────────────────────────────
+
+square : (y t q : ℕ) → y + 1 ≡ q * t → y * (y + 2) + 1 ≡ (q * q) * (t * t)
+square y t q e =
+    let s : y * (y + 2) + 1 ≡ (y + 1) * (y + 1) = omega in
+    s ∙ ap (λ z. z * z) e ∙ omega
+
+-- If x is right modulo q, then the next one is right modulo q * q.
+pub newton : (low x q : ℕ) → (low * x + 1) % q ≡ 0 → (q * q) ∣ word →
+    (low * (x * ((low * x % word + 2) % word) % word) + 1) % (q * q) ≡ 0
+newton low x q right fits =
+    let t = (low * x + 1) / q in
+    let e = whole (low * x + 1) q right in
+    let y = low * x in
+    let Q = q * q in
+    let drop_word : (a : ℕ) → a % word % Q ≡ a % Q = λ a. mod-mod_of_dvd Q a fits in
+    let exact : (low * (x * (y + 2)) + 1) % Q ≡ 0 =
+        ap (λ z. (z + 1) % Q) (sym (mul_assoc low x (y + 2)))
+          ∙ mod-eq-zero_of_dvd Q (subst (λ z. Q ∣ z) (sym (square y t q e)) (dvd-mul_right Q (t * t))) in
+    let inner : (y % word + 2) % word % Q ≡ (y + 2) % Q =
+        drop_word (y % word + 2) ∙ plus (y % word) y 2 Q (drop_word y) in
+    let step : (x * ((y % word + 2) % word) % word) % Q ≡ (x * (y + 2)) % Q =
+        drop_word (x * ((y % word + 2) % word)) ∙ mul-cong Q {a = x} {b = x} refl inner in
+    plus (low * (x * ((y % word + 2) % word) % word)) (low * (x * (y + 2))) 1 Q
+        (mul-cong Q {a = low} {b = low} refl step)
+      ∙ exact
+  where
+    plus : (a b c m : ℕ) → a % m ≡ b % m → (a + c) % m ≡ (b + c) % m
+    plus a b c m p = grind (p, native.Nat.mod-add-mod)
+
+-- Its use in a loop: after i steps x is right modulo 2^(2^i).
+pub newton-step : (low x i i' : ℕ) → (low * x + 1) % 2 ^ (2 ^ i) ≡ 0 → i < 6 → i' ≡ suc i →
+    (low * (x * ((low * x % word + 2) % word) % word) + 1) % 2 ^ (2 ^ i') ≡ 0
+newton-step low x i i' right small n =
+    let q = 2 ^ (2 ^ i) in
+    let twice : 2 ^ (2 ^ i') ≡ q * q =
+        ap (λ k. 2 ^ k) {x = 2 ^ i'} {y = 2 ^ i + 2 ^ i} (ap (λ k. 2 ^ k) n ∙ omega) ∙ pow-add 2 (2 ^ i) (2 ^ i) in
+    let most : 2 ^ i' ≤ 2 ^ 6 = pow-le-pow_right {n = 2} omega {i = i'} {j = 6} omega in
+    let fits : (q * q) * 2 ^ (64 - 2 ^ i') ≡ word =
+        ap (λ z. z * 2 ^ (64 - 2 ^ i')) (sym twice) ∙ sym (pow-add 2 (2 ^ i') (64 - 2 ^ i'))
+          ∙ ap (λ k. 2 ^ k) {x = 2 ^ i' + (64 - 2 ^ i')} {y = 64} omega in
+    ap (λ z. (low * (x * ((low * x % word + 2) % word) % word) + 1) % z) twice
+      ∙ newton low x q right (subst (λ z. (q * q) ∣ z) fits (dvd-mul_right (q * q) (2 ^ (64 - 2 ^ i'))))
+
+-- The modulus times this is what makes the lowest limb zero.
+pub clears : (t low inverse : ℕ) → (low * inverse + 1) % word ≡ 0 →
+    (t + (t % word * inverse % word) * low) % word ≡ 0
+clears t low inverse right =
+    let k = (low * inverse + 1) / word in
+    let e = whole (low * inverse + 1) word right in
+    let m : (t % word * inverse % word * low) % word ≡ (t * inverse * low) % word =
+        mod-mul-mod (t % word * inverse) low word
+          ∙ mul-cong word {c = low} {d = low} (mod-mul-mod t inverse word) refl in
+    let all : t + t * inverse * low ≡ word * (k * t) =
+        let u : t + t * inverse * low ≡ (low * inverse + 1) * t = omega in
+        u ∙ ap (λ z. z * t) e ∙ omega in
+    let w : (word * (k * t)) % word ≡ 0 = omega in
+    grind only (m, all, w, native.Nat.add-mod-mod t (t % word * inverse % word * low) word,
+      native.Nat.add-mod-mod t (t * inverse * low) word)

@@ -1,0 +1,171 @@
+-- Written for rattle-crypto, 2027-01-01.
+
+-- `src/wide.rt`: each step does to the planes in a lane what the step of the same name in `src/aes.rt` does to planes.
+from RattleGenerated.Prelude use ThisTarget
+mod Wide {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+use Rattle.crypto_aead.crate.needs {𝓁} as needs
+from Rattle.core.specs.Lemmas.Lists use spelled_out
+from Rattle.crypto_aead.crate.proofs.Aes.Mixing use mixed-planes, mixed_down
+from Rattle.crypto_aead.crate.proofs.Aes.Planes use byte_at-moved, byte_at-xor, for_each_plane, states-are
+from Rattle.crypto_aead.crate.proofs.Aes.Wires use Wire, down, either, input, low, masked, moves, up, value
+from Rattle.crypto_aead.crate.proofs.Lists use read, read_or
+from Rattle.crypto_aead.specs.Aes use mix_column, mix_columns, shift_rows
+from Rattle.crypto_aead.specs.Bytes use at, xor
+from Rattle.crypto_aead.specs.Internal.Lanes use lane
+from Rattle.crypto_aead.specs.Internal.Planes use Mixes, byte_at, state_of, states
+from RattleLanguage.Bits use bit_at
+from native.List use get_elem?, get_or, length
+from std.List use List, [], map, zip_with, ◌∷◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A lane of the planes, read and written at one plane.
+pub lane_at : (i : ℕ) (planes : List (List ℕ)) (index : ℕ) → at (lane i planes) index ≡ at (get_or planes index []) i
+lane_at _ [] _ = refl
+lane_at _ (_ ∷ _) zero = refl
+lane_at i (_ ∷ planes) (suc index) = lane_at i planes index
+
+pub told-planes : (list : List (List ℕ)) {x0 x1 x2 x3 x4 x5 x6 x7 : List ℕ} → length list ≡ 8
+    → get_elem? list 0 ≡ some x0
+    → get_elem? list 1 ≡ some x1
+    → get_elem? list 2 ≡ some x2
+    → get_elem? list 3 ≡ some x3
+    → get_elem? list 4 ≡ some x4
+    → get_elem? list 5 ≡ some x5
+    → get_elem? list 6 ≡ some x6
+    → get_elem? list 7 ≡ some x7
+    → list ≡ [ x0, x1, x2, x3, x4, x5, x6, x7 ]
+told-planes list long f0 f1 f2 f3 f4 f5 f6 f7 =
+    spelled_out list [] 8 long
+    ∙ (λ t. [ read_or list 0 [] f0 t, read_or list 1 [] f1 t, read_or list 2 [] f2 t, read_or list 3 [] f3 t, read_or list 4 [] f4 t, read_or list 5 [] f5 t, read_or list 6 [] f6 t, read_or list 7 [] f7 t ])
+
+pub wide-add_round_key-returns : needs.wide-add_round_key-returns-goal
+unfolding zip_with state_of
+wide-add_round_key-returns known i inside =
+    let key = known.args.key.now in
+    let planes : known.args.planes ≡ [ known.element-planes.value, known.element-planes-2.value, known.element-planes-3.value, known.element-planes-4.value, known.element-planes-5.value, known.element-planes-6.value, known.element-planes-7.value, known.element-planes-8.value ] =
+          told-planes known.args.planes known.ranges.planes-length known.element-planes.is known.element-planes-2.is known.element-planes-3.is known.element-planes-4.is known.element-planes-5.is known.element-planes-6.is known.element-planes-7.is known.element-planes-8.is in
+    let before = lane i [ known.element-planes.value, known.element-planes-2.value, known.element-planes-3.value, known.element-planes-4.value, known.element-planes-5.value, known.element-planes-6.value, known.element-planes-7.value, known.element-planes-8.value ] in
+    let after = lane i [ known.xor.result, known.xor-2.result, known.xor-3.result, known.xor-4.result, known.xor-5.result, known.xor-6.result, known.xor-7.result, known.xor-8.result ] in
+    let sums = for_each_plane {P = λ b. at after b ≡ bit_xor (at before b) (at key b)}
+          (known.xor.ensures.value i inside ∙ ap (bit_xor (at known.element-planes.value i)) (known.all.ensures.value i inside ∙ sym (read key 0 known.element-key.is)))
+          (known.xor-2.ensures.value i inside ∙ ap (bit_xor (at known.element-planes-2.value i)) (known.all-2.ensures.value i inside ∙ sym (read key 1 known.element-key-2.is)))
+          (known.xor-3.ensures.value i inside ∙ ap (bit_xor (at known.element-planes-3.value i)) (known.all-3.ensures.value i inside ∙ sym (read key 2 known.element-key-3.is)))
+          (known.xor-4.ensures.value i inside ∙ ap (bit_xor (at known.element-planes-4.value i)) (known.all-4.ensures.value i inside ∙ sym (read key 3 known.element-key-4.is)))
+          (known.xor-5.ensures.value i inside ∙ ap (bit_xor (at known.element-planes-5.value i)) (known.all-5.ensures.value i inside ∙ sym (read key 4 known.element-key-5.is)))
+          (known.xor-6.ensures.value i inside ∙ ap (bit_xor (at known.element-planes-6.value i)) (known.all-6.ensures.value i inside ∙ sym (read key 5 known.element-key-6.is)))
+          (known.xor-7.ensures.value i inside ∙ ap (bit_xor (at known.element-planes-7.value i)) (known.all-7.ensures.value i inside ∙ sym (read key 6 known.element-key-7.is)))
+          (known.xor-8.ensures.value i inside ∙ ap (bit_xor (at known.element-planes-8.value i)) (known.all-8.ensures.value i inside ∙ sym (read key 7 known.element-key-8.is))) in
+    states-are after (λ place. bit_xor (byte_at before place) (byte_at key place))
+      (λ place _. byte_at-xor after before key place sums)
+    ∙ ap (λ planes. zip_with xor (states (lane i planes)) (states key)) (sym planes)
+
+-- Where `shift_rows` takes the bits of a place from: `4 * r` places up in the row, around its end.
+abbrev shifted_from : ℕ → ℕ
+shifted_from place = place / 16 * 16 + (place % 16 + place / 16 * 4) % 16
+
+-- Rows 2 and 3 turned by 8.
+abbrev halfway : Wire
+halfway =
+    either (either (masked input 0xffffffff) (masked (down input 8) 0x00ff00ff00000000))
+      (masked (low (up input 8) 64) 0xff00ff0000000000)
+
+-- And then rows 1 and 3 by 4.
+abbrev shifted : Wire
+shifted =
+    either (either (masked halfway 0x0000ffff0000ffff) (masked (down halfway 4) 0x0fff00000fff0000))
+      (masked (low (up halfway 12) 64) 0xf0000000f0000000)
+
+pub wide-turn_rows-returns : needs.wide-turn_rows-returns-goal
+wide-turn_rows-returns known i place inside at_place =
+    let v = at known.args.v i in
+    let is-halfway : at known.or-halfway.result i ≡ value halfway v =
+          known.or-halfway.ensures.value i inside
+          ∙ ap₂ bit_or
+              (known.or-most.ensures.value i inside
+                ∙ ap₂ bit_or
+                    (known.and-still.ensures.value i inside ∙ ap (bit_and v) (known.all.ensures.value i inside))
+                    (known.and-fallen.ensures.value i inside
+                      ∙ ap₂ bit_and (known.down-fall.ensures.value i inside) (known.all-2.ensures.value i inside)))
+              (known.and-risen.ensures.value i inside
+                ∙ ap₂ bit_and (known.up-rise.ensures.value i inside) (known.all-3.ensures.value i inside)) in
+    let is : at known.or.result i ≡ value shifted v =
+          known.or.ensures.value i inside
+          ∙ ap₂ bit_or
+              (known.or-most-2.ensures.value i inside
+                ∙ ap₂ bit_or
+                    (known.and-still-2.ensures.value i inside ∙ ap₂ bit_and is-halfway (known.all-4.ensures.value i inside))
+                    (known.and-fallen-2.ensures.value i inside
+                      ∙ ap₂ bit_and
+                          (known.down-fall-2.ensures.value i inside ∙ ap (λ it. it / 2 ^ 4) is-halfway)
+                          (known.all-5.ensures.value i inside)))
+              (known.and-risen-2.ensures.value i inside
+                ∙ ap₂ bit_and
+                    (known.up-rise-2.ensures.value i inside ∙ ap (λ it. it * 2 ^ 12 % 2 ^ 64) is-halfway)
+                    (known.all-6.ensures.value i inside)) in
+    ap (λ it. bit_at it place) is
+    ∙ moves 64 64 shifted shifted_from refl v (known.ranges.v-lanes i inside) place at_place
+
+pub wide-shift_rows-returns : needs.wide-shift_rows-returns-goal
+unfolding shift_rows state_of
+wide-shift_rows-returns known i inside =
+    let planes : known.args.planes ≡ [ known.element-planes.value, known.element-planes-2.value, known.element-planes-3.value, known.element-planes-4.value, known.element-planes-5.value, known.element-planes-6.value, known.element-planes-7.value, known.element-planes-8.value ] =
+          told-planes known.args.planes known.ranges.planes-length known.element-planes.is known.element-planes-2.is known.element-planes-3.is known.element-planes-4.is known.element-planes-5.is known.element-planes-6.is known.element-planes-7.is known.element-planes-8.is in
+    let before = lane i [ known.element-planes.value, known.element-planes-2.value, known.element-planes-3.value, known.element-planes-4.value, known.element-planes-5.value, known.element-planes-6.value, known.element-planes-7.value, known.element-planes-8.value ] in
+    let after = lane i [ known.turn_rows.result, known.turn_rows-2.result, known.turn_rows-3.result, known.turn_rows-4.result, known.turn_rows-5.result, known.turn_rows-6.result, known.turn_rows-7.result, known.turn_rows-8.result ] in
+    states-are after (λ place. byte_at before (shifted_from place))
+      (λ place at_place. byte_at-moved before after place (shifted_from place)
+        (for_each_plane {P = λ b. bit_at (at after b) place ≡ bit_at (at before b) (shifted_from place)}
+          (known.turn_rows.ensures.value i place inside at_place)
+          (known.turn_rows-2.ensures.value i place inside at_place)
+          (known.turn_rows-3.ensures.value i place inside at_place)
+          (known.turn_rows-4.ensures.value i place inside at_place)
+          (known.turn_rows-5.ensures.value i place inside at_place)
+          (known.turn_rows-6.ensures.value i place inside at_place)
+          (known.turn_rows-7.ensures.value i place inside at_place)
+          (known.turn_rows-8.ensures.value i place inside at_place)))
+    ∙ ap (λ planes. map shift_rows (states (lane i planes))) (sym planes)
+
+pub wide-mix_plane-returns : needs.wide-mix_plane-returns-goal
+wide-mix_plane-returns known i inside =
+    let plane = at known.args.plane i in
+    let below = known.turn16-below.ensures.value i inside in
+    let sum = known.xor-sum.ensures.value i inside ∙ ap (bit_xor plane) below in
+    (sum,
+      known.xor-2.ensures.value i inside
+      ∙ ap₂ bit_xor (known.xor.ensures.value i inside ∙ ap (bit_xor (at known.args.doubled i)) below)
+          (known.turn32.ensures.value i inside))
+
+pub wide-mix_columns-returns : needs.wide-mix_columns-returns-goal
+unfolding mix_column state_of
+wide-mix_columns-returns known i inside =
+    let planes : known.args.planes ≡ [ known.element-planes.value, known.element-planes-2.value, known.element-planes-3.value, known.element-planes-4.value, known.element-planes-5.value, known.element-planes-6.value, known.element-planes-7.value, known.element-planes-8.value ] =
+          told-planes known.args.planes known.ranges.planes-length known.element-planes.is known.element-planes-2.is known.element-planes-3.is known.element-planes-4.is known.element-planes-5.is known.element-planes-6.is known.element-planes-7.is known.element-planes-8.is in
+    let a = at known.element-planes.value i in
+    let b = at known.element-planes-2.value i in
+    let c = at known.element-planes-3.value i in
+    let d = at known.element-planes-4.value i in
+    let e = at known.element-planes-5.value i in
+    let f = at known.element-planes-6.value i in
+    let g = at known.element-planes-7.value i in
+    let h = at known.element-planes-8.value i in
+    let top = at known.xor-top.result i in
+    states-are (lane i [ known.mix_plane-a.result.0, known.mix_plane-b.result.0, known.mix_plane-c.result.0, known.mix_plane-d.result.0, known.mix_plane-e.result.0, known.mix_plane-f.result.0, known.mix_plane-g.result.0, known.mix_plane-h.result.0 ])
+      (mixed_down (byte_at [ a, b, c, d, e, f, g, h ]))
+      (mixed-planes a b c d e f g h top
+        (known.ranges-a.a-lanes i inside, known.ranges-b.b-lanes i inside, known.ranges-c.c-lanes i inside, known.ranges-d.d-lanes i inside, known.ranges-e.e-lanes i inside, known.ranges-f.f-lanes i inside, known.ranges-g.g-lanes i inside, known.ranges-h.h-lanes i inside)
+        (known.mix_plane-a.range-field-1-lanes i inside, known.mix_plane-b.range-field-1-lanes i inside, known.mix_plane-c.range-field-1-lanes i inside, known.mix_plane-d.range-field-1-lanes i inside, known.mix_plane-e.range-field-1-lanes i inside, known.mix_plane-f.range-field-1-lanes i inside, known.mix_plane-g.range-field-1-lanes i inside, known.mix_plane-h.range-field-1-lanes i inside)
+        (known.xor-top.ensures.value i inside ∙ ap (bit_xor h) (known.turn16.ensures.value i inside))
+        (known.mix_plane-a.ensures.value i inside)
+        (subst (λ doubled. Mixes b doubled (at known.mix_plane-b.result.1 i) (at known.mix_plane-b.result.0 i))
+          (known.xor.ensures.value i inside) (known.mix_plane-b.ensures.value i inside))
+        (known.mix_plane-c.ensures.value i inside)
+        (subst (λ doubled. Mixes d doubled (at known.mix_plane-d.result.1 i) (at known.mix_plane-d.result.0 i))
+          (known.xor-2.ensures.value i inside) (known.mix_plane-d.ensures.value i inside))
+        (subst (λ doubled. Mixes e doubled (at known.mix_plane-e.result.1 i) (at known.mix_plane-e.result.0 i))
+          (known.xor-3.ensures.value i inside) (known.mix_plane-e.ensures.value i inside))
+        (known.mix_plane-f.ensures.value i inside)
+        (known.mix_plane-g.ensures.value i inside)
+        (known.mix_plane-h.ensures.value i inside))
+    ∙ ap (λ planes. map mix_columns (states (lane i planes))) (sym planes)

@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# HMAC-SHA-256 and HKDF-SHA-256, proved to compute //proved/fips180.
+rattle_library(
+    name = "crypto_mac",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//proved/fips180:crypto_fips180",
+        "//proved/sha256:crypto_sha256",
+        "@rattle//library/std",
+    ],
+)

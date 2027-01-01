@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# RFC 8017's RSASSA-PKCS1-v1_5 verification with SHA-256 in AnTT (specs/), which the contracts of
+# //proved/rsa cite, with facts about it and its known answers (lemmas/). It has no code.
+rattle_library(
+    name = "crypto_rfc8017",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//proved/fips180:crypto_fips180",
+        "@rattle//library/std",
+    ],
+)

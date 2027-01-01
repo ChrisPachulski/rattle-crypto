@@ -1,0 +1,99 @@
+-- What a streaming state holds (`Held`), and the writes to its buffer: lemmas that cite no goal.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.List use
+    drop, drop_left, get_or, length, length-append, length-drop, length-take_of_le, take, take-append-drop,
+    take-append_of_le, take-suc, take-take, take_left, take_of_length-le
+from Rattle.core.specs.Numbers.Bits use big_endian
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+from Rattle.crypto_fips180.specs.Sha256 use bytes_of_words, finish_md, hash, init, pad, update_multi
+from Rattle.crypto_fips180.specs.Lemmas.Bytes256 use bytes_of_words-append
+from Rattle.crypto_fips180.specs.Lemmas.Multi256 use hash-split, update_multi-append
+from Rattle.crypto_sha256.crate.proofs.Bytes256 use ntb-be
+from Rattle.crypto_sha256.specs.Code256 use Held
+
+-- Writing x at f to e of old, and reading the first e.
+pub written : (old x : List ℕ) (f e : ℕ) → f + length x ≡ e → e ≤ length old →
+    take e ((take f (take e old) ++ x) ++ drop e old) ≡ take f old ++ x
+written old x f e sum le =
+    let m : min f e ≡ f = omega sum in
+    let tt : take f (take e old) ≡ take f old = take-take f e old ∙ ap (λ k. take k old) m in
+    let lf : length (take f old) ≡ f = length-take_of_le f old (omega (sum, le)) in
+    let l : length (take f old ++ x) ≡ e = length-append (take f old) x ∙ omega (lf, sum) in
+    ap (λ y. take e ((y ++ x) ++ drop e old)) tt
+      ∙ take-append_of_le e (take f old ++ x) (drop e old) (omega l)
+      ∙ take_of_length-le (take f old ++ x) {i = e} (omega l)
+
+-- Whole blocks M, then fewer than 64 bytes B.
+pub held-split : (st buf M B : List ℕ) (n : ℕ) → length M % 64 ≡ 0 → length B < 64 → n ≡ length B →
+    st ≡ update_multi init M → take n buf ≡ B → Held st buf n (M ++ B)
+held-split st buf M B n lM lB en es eb =
+    let l = length-append M B in
+    let q : length (M ++ B) % 64 ≡ length B = omega (l, lM, lB) in
+    let p : length (M ++ B) - length (M ++ B) % 64 ≡ length M = omega (l, q) in
+    ( en ∙ sym q
+    , es ∙ ap (update_multi init) (sym (ap (λ k. take k (M ++ B)) p ∙ take_left M B))
+    , eb ∙ sym (ap (λ k. drop k (M ++ B)) p ∙ drop_left M B) )
+
+-- Too little for a block.
+pub held-short : (st0 st old buf m x : List ℕ) (f e : ℕ) → Held st0 old f m → f + length x ≡ e → e < 64 → st ≡ st0 →
+    take e buf ≡ take f old ++ x → Held st buf e (m ++ x)
+held-short st0 st old buf m x f e (hn, hs, hb) sum lt es eb =
+    let k = length m - length m % 64 in
+    let M = take k m in
+    let B = drop k m in
+    let lM : length M % 64 ≡ 0 = omega (length-take_of_le k m (omega)) in
+    let lB : length (B ++ x) ≡ e = length-append B x ∙ omega (length-drop k m, hn, sum) in
+    let whole : M ++ (B ++ x) ≡ m ++ x = sym (append_assoc M B x) ∙ ap (λ y. y ++ x) (take-append-drop k m) in
+    let h : Held st buf e (M ++ (B ++ x)) =
+        held-split st buf M (B ++ x) e lM (omega (lB, lt)) (sym lB) (es ∙ hs) (eb ∙ ap (λ y. y ++ x) hb) in
+    rw whole at h
+
+-- K, which is the filled buffer or nothing, and then rest, of which w bytes are whole blocks.
+pub held-blocks : (st0 st1 st old buf m x K rest : List ℕ) (f w l : ℕ) → Held st0 old f m → length K % 64 ≡ 0 →
+    take f old ++ x ≡ K ++ rest → st1 ≡ update_multi st0 K → w ≡ length rest / 64 * 64 →
+    st ≡ update_multi st1 (take w rest) → l ≡ length rest - w → take l buf ≡ drop w rest → Held st buf l (m ++ x)
+held-blocks st0 st1 st old buf m x K rest f w l (hn, hs, hb) lK cut e1 ew es el eb =
+    let k = length m - length m % 64 in
+    let M = take k m in
+    let B = drop k m in
+    let lM : length M % 64 ≡ 0 = omega (length-take_of_le k m (omega)) in
+    let lW : length (take w rest) ≡ w = length-take_of_le w rest (omega ew) in
+    let lMK : length (M ++ K) % 64 ≡ 0 = omega (length-append M K, lM, lK) in
+    let N = (M ++ K) ++ take w rest in
+    let lN : length N % 64 ≡ 0 = omega (length-append (M ++ K) (take w rest), lMK, lW, ew) in
+    let lL : length (drop w rest) ≡ l = length-drop w rest ∙ sym el in
+    let whole : N ++ drop w rest ≡ m ++ x =
+        append_assoc (M ++ K) (take w rest) (drop w rest)
+          ∙ ap (λ y. (M ++ K) ++ y) (take-append-drop w rest)
+          ∙ append_assoc M K rest
+          ∙ ap (λ y. M ++ y) (sym cut ∙ ap (λ y. y ++ x) hb)
+          ∙ sym (append_assoc M B x)
+          ∙ ap (λ y. y ++ x) (take-append-drop k m) in
+    let state : st ≡ update_multi init N =
+        es
+          ∙ ap (λ s. update_multi s (take w rest)) (e1 ∙ ap (λ s. update_multi s K) hs ∙ sym (update_multi-append init M K lM))
+          ∙ sym (update_multi-append init (M ++ K) (take w rest) lMK) in
+    let h : Held st buf l (N ++ drop w rest) =
+        held-split st buf N (drop w rest) l lN (omega (lL, el, ew)) (sym lL) state eb in
+    rw whole at h
+
+-- The hash, from what the state holds.
+pub held-hash : (st buf m : List ℕ) (n : ℕ) → Held st buf n m →
+    finish_md (update_multi st (take n buf ++ pad (length m))) ≡ hash m
+held-hash st buf m n (hn, hs, hb) =
+    let k = length m - length m % 64 in
+    ap₂ (λ s b. finish_md (update_multi s (b ++ pad (length m)))) hs hb
+      ∙ sym (hash-split m k (omega) (omega))
+
+-- One more word of the digest.
+pub bytes-step : (out words T : List ℕ) (i v : ℕ) → i < length words → 4 * i + 4 ≤ length out → get_or words i 0 ≡ v →
+    length T ≡ 4 → T ≡ big_endian 4 v → take (4 * i) out ≡ bytes_of_words (take i words) →
+    take (4 * i + 4) ((take (4 * i) (take (4 * i + 4) out) ++ T) ++ drop (4 * i + 4) out) ≡ bytes_of_words (take (suc i) words)
+bytes-step out words T i v lt le ev lT eT ih =
+    written out T (4 * i) (4 * i + 4) (omega lT) le
+      ∙ ap₂ (λ a b. a ++ b) ih (eT ∙ sym (ntb-be 4 v) ∙ sym (append-nil _))
+      ∙ sym (bytes_of_words-append (take i words) [ v ])
+      ∙ ap (λ u. bytes_of_words (take i words ++ [ u ])) (sym ev)
+      ∙ ap bytes_of_words (sym (take-suc words i 0 lt))

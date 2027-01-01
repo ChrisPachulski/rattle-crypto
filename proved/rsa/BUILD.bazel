@@ -1,0 +1,14 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# RSASSA-PKCS1-v1_5 with SHA-256 (RS256): verification, proved to decide the definition in
+# //proved/rfc8017.
+rattle_library(
+    name = "crypto_rsa",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//proved/fips180:crypto_fips180",
+        "//proved/rfc8017:crypto_rfc8017",
+        "//proved/sha256:crypto_sha256",
+        "@rattle//library/std",
+    ],
+)

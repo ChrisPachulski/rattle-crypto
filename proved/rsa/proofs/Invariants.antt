@@ -1,0 +1,113 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.crypto_rsa.crate.given use
+    encode-given, exponent-given, limbs-from_bytes-given, limbs-is_less-given, limbs-is_zero-given,
+    limbs-subtract-given, montgomery-double-given, montgomery-multiply-given,
+    montgomery-negated_inverse-given, montgomery-r_squared-given, montgomery-row-given
+from Prim.Native.Nat use suc
+from RattleOwnership.References use RefValue
+from RattleGenerated.Prelude use List, [], length, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use get_or, replicate, take
+from Rattle.crypto_rfc8017.specs.Rsa use OS2IP
+from Rattle.crypto_rsa.specs.Limbs use low, value, word
+
+-- The number of the first i octets.
+abbrev pub exponent {𝓁} : exponent-given {𝓁, _}
+exponent = record {
+  octets = λ now. (now.value ≡ OS2IP (take now.i now.e.now)) × (now.value < 256 ^ now.i);
+}
+
+abbrev pub encode {𝓁} : encode-given {𝓁, _}
+encode = record {
+  padding = λ now. now.out ≡ [ 0, 1 ] ++ replicate now._i 255;
+}
+
+-- The limbs so far, and the number of the octets that are left, 2^64 to the limbs' count up.
+abbrev pub limbs-from_bytes {𝓁} : limbs-from_bytes-given {𝓁, _}
+limbs-from_bytes = record {
+  words = λ now.
+    (8 * length now.limbs + now.end ≡ length now.bytes.now)
+    × (value now.limbs + OS2IP (take now.end now.bytes.now) * word ^ length now.limbs ≡ OS2IP now.bytes.now);
+  words-measure = λ now. now.end;
+  octets = λ now. (now.top ≡ OS2IP (take now.i now.bytes.now)) × (now.top < 256 ^ now.i);
+}
+
+-- Above the first i limbs the two are the same.
+abbrev pub limbs-is_less {𝓁} : limbs-is_less-given {𝓁, _}
+limbs-is_less = record {
+  limbs = λ now.
+    (now.i ≤ length now.left.now)
+    × (value now.left.now + low now.i now.right.now ≡ value now.right.now + low now.i now.left.now);
+  limbs-measure = λ now. now.i;
+}
+
+abbrev pub limbs-is_zero {𝓁} : limbs-is_zero-given {𝓁, _}
+limbs-is_zero = record {
+  limbs = λ now. low now.i now.number.now ≡ 0;
+}
+
+abbrev pub limbs-subtract {𝓁} : limbs-subtract-given {𝓁, _}
+limbs-subtract = record {
+  limbs = λ now.
+    (length now.number.old ≡ length now.args.number.old)
+    × ((j : ℕ) → now.i ≤ j → get_or now.number.old j 0 ≡ get_or now.args.number.old j 0)
+    × (now.borrow ≤ 1)
+    × (low now.i now.number.old + low now.i now.amount.now
+        ≡ low now.i now.args.number.old + now.borrow * word ^ now.i);
+}
+
+abbrev pub montgomery-negated_inverse {𝓁} : montgomery-negated_inverse-given {𝓁, _}
+montgomery-negated_inverse = record {
+  steps = λ now. (now.low * now.x + 1) % 2 ^ (2 ^ now.i) ≡ 0;
+}
+
+abbrev pub montgomery-double {𝓁} : montgomery-double-given {𝓁, _}
+montgomery-double = record {
+  limbs = λ now.
+    (length now.number.old ≡ length now.args.number.old)
+    × ((j : ℕ) → now.i ≤ j → get_or now.number.old j 0 ≡ get_or now.args.number.old j 0)
+    × (now.carry ≤ 1)
+    × (low now.i now.number.old + now.carry * word ^ now.i ≡ 2 * low now.i now.args.number.old);
+}
+
+-- i limbs are written, and i + 1 limbs of each number have been read.
+abbrev pub montgomery-row {𝓁} : montgomery-row-given {𝓁, _}
+montgomery-row = record {
+  limbs = λ now.
+    (length now.sum.old ≡ length now.args.sum.old)
+    × ((j : ℕ) → now.i ≤ j → get_or now.sum.old j 0 ≡ get_or now.args.sum.old j 0)
+    × (word * low now.i now.sum.old + (now.carry + now.carry_of_multiple) * (word ^ now.i * word)
+        ≡ low (suc now.i) now.args.sum.old + now.left * low (suc now.i) now.right.now
+          + now.multiple * low (suc now.i) now.modulus.now);
+}
+
+-- The sum is left[..i] * right / 2^(64 i), modulo the modulus.
+abbrev pub montgomery-multiply {𝓁} : montgomery-multiply-given {𝓁, _}
+montgomery-multiply = record {
+  rows = λ now.
+    (length now.sum ≡ length now.modulus.now)
+    × (now.top ≤ 2)
+    × (value now.sum + now.top * word ^ length now.modulus.now < value now.right.now + value now.modulus.now)
+    × ((word ^ now.i * (value now.sum + now.top * word ^ length now.modulus.now)) % value now.modulus.now
+        ≡ (low now.i now.left.now * value now.right.now) % value now.modulus.now);
+}
+
+abbrev pub montgomery-r_squared {𝓁} : montgomery-r_squared-given {𝓁, _}
+montgomery-r_squared = record {
+  bits = λ now. (now.bit * 2 ^ now.spare ≡ word) × (now.bit ≤ now.highest) × (now.spare ≤ 64);
+  bits-measure = λ now. now.spare;
+  doublings = λ now.
+    (length now.power ≡ length now.modulus.now)
+    × (value now.power < value now.modulus.now)
+    × (value now.power
+        ≡ (now.bit * word ^ (length now.modulus.now - 1) * 2 ^ now.i) % value now.modulus.now);
+  squarings = λ now.
+    (length now.power ≡ length now.modulus.now)
+    × (value now.power < value now.modulus.now)
+    × (value now.power
+        ≡ (word ^ length now.modulus.now * 2 ^ (length now.modulus.now * 2 ^ now.j)) % value now.modulus.now);
+}
+
+abbrev pub montgomery-raise-size : RefValue (List ℕ) → ℕ → RefValue (List ℕ) → ℕ → ℕ
+montgomery-raise-size scaled exponent modulus inverse = exponent

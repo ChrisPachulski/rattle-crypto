@@ -1,0 +1,13 @@
+//! The proved cores of rattle_crypto under one name. It has no code of its own.
+
+#![targets("x86_64-linux")]
+
+pub use crypto_aead as aead;
+pub use crypto_base64 as base64;
+pub use crypto_blake2s as blake2s;
+pub use crypto_ct as ct;
+pub use crypto_gcm as gcm;
+pub use crypto_ids as ids;
+pub use crypto_mac as mac;
+pub use crypto_rsa as rsa;
+pub use crypto_sha256 as sha256;

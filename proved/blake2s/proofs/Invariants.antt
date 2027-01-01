@@ -1,0 +1,18 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.crypto_blake2s.crate.given use hash-impl-Blake2s-update-given
+from native.List use length
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+-- What is left of the data does to the state now what all of it does to the state before.
+abbrev pub hash-impl-Blake2s-update {𝓁} : hash-impl-Blake2s-update-given {𝓁, _}
+hash-impl-Blake2s-update = record {
+  loop-rest = λ now.
+      (now.fields_of-self.filled ≤ 64)
+      × (now.self.old.0 ≡ now.self-initial.old.0)
+      × ((after : List ℕ) → now.self.old.1 (now.rest.now ++ after) ≡ now.self-initial.old.1 (now.data.now ++ after));
+  loop-rest-measure = λ now. length now.rest;
+}

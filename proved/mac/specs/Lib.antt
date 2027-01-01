@@ -1,0 +1,11 @@
+-- What the contracts of src/ name, as `specs.NAME`, beyond the standards' definitions.
+
+from Prim.Native.Nat use ℕ
+from std.List use List, ◌++◌
+from Rattle.crypto_fips180.specs.Hmac256 use wrap, xor
+from Rattle.crypto_mac.types use HmacSha256
+from Rattle.crypto_sha256.specs use Absorbed
+
+-- An HMAC computation with the key key that has taken the message m.
+abbrev pub Keyed : HmacSha256 → (key m : List ℕ) → Type 0
+Keyed mac key m = Absorbed mac.inner (xor 0x36 (wrap key) ++ m) × Absorbed mac.outer (xor 0x5c (wrap key))

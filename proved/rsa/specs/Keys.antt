@@ -1,0 +1,32 @@
+-- Which keys and lengths `crypto_rsa::verify` takes: those of ring 0.17's
+-- RSA_PKCS1_2048_8192_SHA256. RFC 8017 §3.1 leaves the sizes to its users, and asks for an odd
+-- modulus and an exponent from 3 to n - 1.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from native.List use get_or, length
+from std.List use List
+from std.Logic use ◌≢◌
+from std.Path use ◌≡◌
+from Rattle.crypto_rfc8017.specs.Rsa use OS2IP
+
+-- Odd, from 3 to 2^33 - 1, and its first octet isn't zero (so there is one).
+abbrev pub acceptable_exponent : (e : List ℕ) → Type 0
+acceptable_exponent e =
+    (get_or e 0 0 ≢ 0) × (OS2IP e % 2 ≡ 1) × (3 ≤ OS2IP e) × (OS2IP e < 2 ^ 33)
+
+-- Odd, of 256 to 1024 octets (2048 to 8192 bits, counted in octets), and its first octet isn't
+-- zero.
+abbrev pub acceptable_modulus : (n : List ℕ) → Type 0
+acceptable_modulus n =
+    (256 ≤ length n) × (length n ≤ 1024) × (get_or n 0 0 ≢ 0) × (OS2IP n % 2 ≡ 1)
+
+-- With these, a message that SHA-256 takes, and a signature as long as the modulus, whose number
+-- is below the modulus and not zero.
+abbrev pub acceptable : (n e message signature : List ℕ) → Type 0
+acceptable n e message signature =
+    acceptable_modulus n
+    × acceptable_exponent e
+    × (length message ≤ 2 ^ 61 - 1)
+    × (length signature ≡ length n)
+    × (OS2IP signature < OS2IP n)
+    × (OS2IP signature ≢ 0)

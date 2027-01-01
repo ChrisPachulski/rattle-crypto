@@ -1,0 +1,8 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# The text forms of bytes, UUIDs and ULIDs, proved against the short definitions in specs/.
+rattle_library(
+    name = "crypto_ids",
+    visibility = ["//visibility:public"],
+    deps = ["@rattle//library/std"],
+)

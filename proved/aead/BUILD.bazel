@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# ChaCha20-Poly1305 and AES-GCM, proved to compute RFC 8439 and NIST SP 800-38D as specs/ writes them.
+# From rattlebell/fundamentals, commit bc097fd, packages/aead (Apache-2.0, see LICENSE). The
+# crate's name differs (rattlebell__aead there, crypto_aead here), and AES-GCM makes its key stream
+# sixteen blocks at a time on vectors here (src/lanes.rt, src/wide.rt, src/gcm.rt).
+rattle_library(
+    name = "crypto_aead",
+    visibility = ["//visibility:public"],
+    deps = ["@rattle//library/std"],
+)

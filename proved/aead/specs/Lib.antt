@@ -1,0 +1,23 @@
+-- Changed for rattle-crypto, 2026-12-31: the package is named crypto_aead here.
+
+pub mod Aes
+pub mod Algorithms
+pub mod Bytes
+pub mod ChaCha20
+pub mod Gcm
+pub mod Internal
+pub mod Lemmas
+pub mod Poly1305
+pub mod Polynomials
+pub mod Texts
+
+pub from Rattle.crypto_aead.specs.Algorithms use
+    Algorithm, Opens, aes_gcm, chacha20_poly1305, gcm_over, key_stream, message, seal
+pub from Rattle.crypto_aead.specs.Bytes use at, blocks_of, bytes_of, padded, words_of, xor
+pub use Rattle.crypto_aead.specs.Aes as aes
+pub use Rattle.crypto_aead.specs.ChaCha20 as chacha20
+pub use Rattle.crypto_aead.specs.Gcm as gcm
+pub use Rattle.crypto_aead.specs.Poly1305 as poly1305
+pub from Rattle.core.specs.Numbers.Bits use little_endian, of_big_endian, of_little_endian
+pub from native.List use replicate
+pub from std.List use foldl, map, zip_with

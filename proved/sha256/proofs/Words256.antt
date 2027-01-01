@@ -1,0 +1,43 @@
+-- Facts about 32-bit words that cite no goal: the SHA-256 code's rotations, Ch and Maj are the
+-- standard's.
+
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from native.Bits use bit_or_comm, mul-two-pow-bit_or, bit_not, bit_not_of_lt, digit_laws, eq_of_test_bit-eq, test_bit_of_lt-two-pow
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+from Rattle.crypto_fips180.specs.Sha256 use Ch, Maj, Sigma0, Sigma1, rotate_right, sigma0, sigma1
+
+-- `g ^ (e & (f ^ g))` is Ch.
+pub ch-code : (e f g : ℕ) → e < 2 ^ 32 → g < 2 ^ 32 → bit_xor g (bit_and e (bit_xor f g)) ≡ Ch e f g
+ch-code e f g le lg =
+    let bits : bit_xor g (bit_and e (bit_xor f g)) ≡ bit_xor (bit_and e f) (bit_and (bit_not 32 e) g) =
+        eq_of_test_bit-eq _ _ (λ i. grind (digit_laws, test_bit_of_lt-two-pow 32 g i lg)) in
+    bits ∙ ap (λ n. bit_xor (bit_and e f) (bit_and n g)) (bit_not_of_lt 32 e le)
+
+-- `b ^ ((a ^ b) & (b ^ c))` is Maj.
+pub maj-code : (a b c : ℕ) → bit_xor b (bit_and (bit_xor a b) (bit_xor b c)) ≡ Maj a b c
+maj-code a b c = eq_of_test_bit-eq _ _ (λ i. grind digit_laws)
+
+-- Rust's `rotate_right` adds the two parts that the standard's ROTR joins with an or.
+rot-code : (x r j : ℕ) → x / 2 ^ r < 2 ^ j → x * 2 ^ j % 2 ^ 32 ≡ x % 2 ^ r * 2 ^ j → x * 2 ^ j % 2 ^ 32 + x / 2 ^ r < 2 ^ 32 →
+    (x * 2 ^ j + x / 2 ^ r) % 2 ^ 32 ≡ bit_or (x / 2 ^ r) (x * 2 ^ j % 2 ^ 32)
+rot-code x r j lo hi sum =
+    let H = x * 2 ^ j in
+    let L = x / 2 ^ r in
+    let add : (H + L) % 2 ^ 32 ≡ H % 2 ^ 32 + L = omega only sum in
+    add ∙ ap (λ n. n + L) hi ∙ sym (mul-two-pow-bit_or j (x % 2 ^ r) L lo) ∙ bit_or_comm _ L ∙ ap (bit_or L) (sym hi)
+
+pub Sigma0-code : (x : ℕ) → x < 2 ^ 32 →
+    bit_xor ((x * 2 ^ 30 + x / 2 ^ 2) % 2 ^ 32) (bit_xor ((x * 2 ^ 19 + x / 2 ^ 13) % 2 ^ 32) ((x * 2 ^ 10 + x / 2 ^ 22) % 2 ^ 32)) ≡ Sigma0 x
+Sigma0-code x lt = ap₂ bit_xor (rot-code x 2 30 omega omega omega) (ap₂ bit_xor (rot-code x 13 19 omega omega omega) (rot-code x 22 10 omega omega omega))
+
+pub Sigma1-code : (x : ℕ) → x < 2 ^ 32 →
+    bit_xor ((x * 2 ^ 26 + x / 2 ^ 6) % 2 ^ 32) (bit_xor ((x * 2 ^ 21 + x / 2 ^ 11) % 2 ^ 32) ((x * 2 ^ 7 + x / 2 ^ 25) % 2 ^ 32)) ≡ Sigma1 x
+Sigma1-code x lt = ap₂ bit_xor (rot-code x 6 26 omega omega omega) (ap₂ bit_xor (rot-code x 11 21 omega omega omega) (rot-code x 25 7 omega omega omega))
+
+pub sigma0-code : (x : ℕ) → x < 2 ^ 32 →
+    bit_xor ((x * 2 ^ 25 + x / 2 ^ 7) % 2 ^ 32) (bit_xor ((x * 2 ^ 14 + x / 2 ^ 18) % 2 ^ 32) (x / 2 ^ 3)) ≡ sigma0 x
+sigma0-code x lt = ap₂ bit_xor (rot-code x 7 25 omega omega omega) (ap (λ y. bit_xor y (x / 2 ^ 3)) (rot-code x 18 14 omega omega omega))
+
+pub sigma1-code : (x : ℕ) → x < 2 ^ 32 →
+    bit_xor ((x * 2 ^ 15 + x / 2 ^ 17) % 2 ^ 32) (bit_xor ((x * 2 ^ 13 + x / 2 ^ 19) % 2 ^ 32) (x / 2 ^ 10)) ≡ sigma1 x
+sigma1-code x lt = ap₂ bit_xor (rot-code x 17 15 omega omega omega) (ap (λ y. bit_xor y (x / 2 ^ 10)) (rot-code x 19 13 omega omega omega))

@@ -1,0 +1,334 @@
+-- Written for rattle-crypto, 2027-01-01.
+
+-- Sixteen blocks to their planes and back, in `src/wide.rt`: each lane does what `src/aes.rt` does to four blocks.
+from RattleGenerated.Prelude use ThisTarget
+mod Weaving {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+use Rattle.crypto_aead.crate.needs {𝓁} as needs
+from Rattle.core.specs.Lemmas.Lists use spelled_out
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.core.specs.Sequences.Array use indices
+from Rattle.crypto_aead.crate.invariants.Aes {𝓁} use Swept, Woven, woven_from
+from Rattle.crypto_aead.crate.proofs.Aes.Conversion {𝓁} use converted, planes_hold, woven_word
+from Rattle.crypto_aead.crate.proofs.Aes.Gathering {𝓁} use block_of, gathered, gathered_block
+from Rattle.crypto_aead.crate.proofs.Aes.Planes use for_each_plane
+from Rattle.crypto_aead.crate.proofs.Aes.Swapping {𝓁} use
+    high_after, is_right, low_after, skipped, swapped, transposed
+from Rattle.crypto_aead.crate.proofs.Aes.Wires use
+    Wire, down, either, input, low, masked, moves, moves_or_clears, up, value
+from Rattle.crypto_aead.crate.proofs.Bytes use little-below
+from Rattle.crypto_aead.crate.proofs.Lists use for_each, read, read_or
+from Rattle.crypto_aead.crate.proofs.Wide {𝓁} use lane_at, told-planes
+from Rattle.crypto_aead.crate.proofs.Words {𝓁} use beside, numbered
+from Rattle.crypto_aead.specs.Bytes use at, bytes_of
+from Rattle.crypto_aead.specs.Internal.Lanes use EachLane, group, lane, packed
+from Rattle.crypto_aead.specs.Internal.Planes use
+    Gathered, HighSwapped, LowSwapped, Spread, Transposed, blocks_in, states
+from RattleLanguage.Bits use bit_at
+from RattleLanguage.Target use address_space
+from RattleStatements.ThisTarget use usize_bits_cases
+from native.Bits use bit_and-two-pow-sub-one
+from native.Bool use ltb
+from native.List use get_elem?, get_or, length, length-map, set
+from std.List use List, [], map, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A lane of the planes, written at one plane.
+lane_set : (i : ℕ) (planes : List (List ℕ)) (index : ℕ) (vector : List ℕ)
+    → lane i (set planes index vector) ≡ set (lane i planes) index (at vector i)
+lane_set _ [] _ _ = refl
+lane_set _ (_ ∷ _) zero _ = refl
+lane_set i (first ∷ planes) (suc index) vector = ap (λ rest. at first i ∷ rest) (lane_set i planes index vector)
+
+pub wide-swap_bits-returns-clause-low_bits : needs.wide-swap_bits-returns-clause-low_bits-goal
+wide-swap_bits-returns-clause-low_bits known i inside =
+    let shift = known.args.shift in
+    let low = at known.args.low i in
+    let high = at known.args.high i in
+    let is = known.and-difference.ensures.value i inside
+          ∙ ap₂ bit_and (known.xor.ensures.value i inside ∙ ap (λ it. bit_xor it high) (known.down-moved.ensures.value i inside))
+              (known.all.ensures.value i inside) in
+    subst (LowSwapped shift known.args.mask low high)
+      (sym (known.xor-2.ensures.value i inside ∙ ap (bit_xor low) (known.up-back.ensures.value i inside)))
+      (low_after low high shift known.args.mask is)
+
+pub wide-swap_bits-returns-clause-high_bits : needs.wide-swap_bits-returns-clause-high_bits-goal
+wide-swap_bits-returns-clause-high_bits known i inside =
+    let shift = known.args.shift in
+    let low = at known.args.low i in
+    let high = at known.args.high i in
+    let is = known.and-difference.ensures.value i inside
+          ∙ ap₂ bit_and (known.xor.ensures.value i inside ∙ ap (λ it. bit_xor it high) (known.down-moved.ensures.value i inside))
+              (known.all.ensures.value i inside) in
+    subst (HighSwapped shift known.args.mask low high) (sym (known.xor-3.ensures.value i inside))
+      (high_after low high shift known.args.mask is)
+
+pub wide-swap_across-loop-low-preserved : needs.wide-swap_across-loop-low-preserved-goal
+wide-swap_across-loop-low-preserved generics known i at_lane =
+    let distance = generics.DISTANCE in
+    let now = known.loop-low.words in
+    let low = known.loop-low.low in
+    let right = is_right distance known.args.mask known.requires in
+    let inside = known.loop-low-test.is in
+    let before = lane i known.args.words in
+    let long = length-map now (λ vector. at vector i) ∙ known.ranges-loop-low.words-length in
+    let next : (low + 1) % address_space known.target ≡ suc low =
+          grind_qf only (known.target-width, usize_bits_cases, inside) in
+    rw next (elim known.if-low-eq0.branch [
+      | inl way ↦
+          let is_low : at way.element-words.value i ≡ at (lane i now) low =
+                ap (λ vector. at vector i) (sym (read_or now low [] way.element-words.is)) ∙ sym (lane_at i now low) in
+          let is_high : at way.element-words-2.value i ≡ at (lane i now) (low + distance) =
+                ap (λ vector. at vector i) (sym (read_or now _ [] way.element-words-2.is))
+                ∙ sym (lane_at i now way.high.result)
+                ∙ ap (at (lane i now)) way.high.is in
+          let shift : distance % 2 ^ 32 ≡ distance = omega (known.requires) in
+          let result = way.swap_bits-words.result in
+          subst (Swept distance (suc low) before)
+            (sym (ap (lane i) way.words-is
+              ∙ lane_set i (set now low result.0) way.high.result result.1
+              ∙ ap₂ (λ list high. set list high (at result.1 i)) (lane_set i now low result.0) way.high.is))
+            (swapped distance known.args.mask right before (lane i now) low inside (known.loop-low.invariant i at_lane)
+              way.if-low-eq0.is long _ _
+              (subst (λ it. it) (λ t. LowSwapped (shift t) known.args.mask (is_low t) (is_high t) (at result.0 i))
+                (way.swap_bits-words.ensures.low_bits i at_lane))
+              (subst (λ it. it) (λ t. HighSwapped (shift t) known.args.mask (is_low t) (is_high t) (at result.1 i))
+                (way.swap_bits-words.ensures.high_bits i at_lane)))
+      | inr way ↦
+          subst (λ list. Swept distance (suc low) before (lane i list)) (sym way.words-is)
+            (skipped distance known.args.mask right before (lane i now) low inside (known.loop-low.invariant i at_lane)
+              way.if-low-eq0.is)
+    ])
+
+pub wide-transpose-returns : needs.wide-transpose-returns-goal
+wide-transpose-returns known i inside =
+    transposed (lane i known.args.words) (lane i known.swap_across-words.result) (lane i known.swap_across-words-2.result)
+      (lane i known.swap_across.result) (known.swap_across-words.ensures.value i inside)
+      (known.swap_across-words-2.ensures.value i inside) (known.swap_across.ensures.value i inside)
+
+pub wide-spread-returns : needs.wide-spread-returns-goal
+wide-spread-returns known i inside place at_place =
+    let column = at known.args.column i in
+    let halves = masked (either input (low (up input 16) 64)) 0x0000ffff0000ffff in
+    let is_halves : at known.and-halves.result i ≡ value halves column =
+          known.and-halves.ensures.value i inside
+          ∙ ap₂ bit_and
+              (known.or.ensures.value i inside ∙ ap (bit_or column) (known.up-moved.ensures.value i inside))
+              (known.all.ensures.value i inside) in
+    let is : at known.and.result i ≡ bit_and (bit_or (value halves column) (value halves column * 2 ^ 8 % 2 ^ 64)) 0x00ff00ff00ff00ff =
+          known.and.ensures.value i inside
+          ∙ ap₂ bit_and
+              (known.or-2.ensures.value i inside
+                ∙ ap₂ bit_or is_halves (known.up-moved_bytes.ensures.value i inside ∙ ap (λ it. it * 2 ^ 8 % 2 ^ 64) is_halves))
+              (known.all-2.ensures.value i inside) in
+    ap (λ it. bit_at it place) is
+    ∙ moves_or_clears 32 64 (masked (either halves (low (up halves 8) 64)) 0x00ff00ff00ff00ff)
+        (λ place. ltb (place % 16) 8) (λ place. place / 16 * 8 + place % 16) refl column (known.requires i inside)
+        place at_place
+
+pub wide-gather-returns : needs.wide-gather-returns-goal
+unfolding packed
+wide-gather-returns known i inside =
+    let word = at known.args.word i in
+    let bytes : at known.and-bytes.result i ≡ bit_and word 0x00ff00ff00ff00ff =
+          known.and-bytes.ensures.value i inside ∙ ap (bit_and word) (known.all.ensures.value i inside) in
+    let halves : at known.and-halves.result i
+            ≡ bit_and (bit_or (bit_and word 0x00ff00ff00ff00ff) (bit_and word 0x00ff00ff00ff00ff / 2 ^ 8)) 0x0000ffff0000ffff =
+          known.and-halves.ensures.value i inside
+          ∙ ap₂ bit_and
+              (known.or.ensures.value i inside
+                ∙ ap₂ bit_or bytes (known.down-moved.ensures.value i inside ∙ ap (λ it. it / 2 ^ 8) bytes))
+              (known.all-2.ensures.value i inside) in
+    known.and.ensures.value i inside
+    ∙ ap₂ bit_and
+        (known.or-2.ensures.value i inside
+          ∙ ap₂ bit_or halves (known.down-moved_halves.ensures.value i inside ∙ ap (λ it. it / 2 ^ 16) halves))
+        (known.all-3.ensures.value i inside)
+
+packed-is : (word : ℕ) → word < 2 ^ 64 → Gathered word (packed word)
+unfolding packed
+packed-is word below place inside =
+    let bytes = masked input 0x00ff00ff00ff00ff in
+    let halves = masked (either bytes (down bytes 8)) 0x0000ffff0000ffff in
+    moves 64 32 (masked (either halves (down halves 16)) 0xffffffff) (λ place. place / 8 * 16 + place % 8) refl word below
+      place inside
+
+packed-lt : (word : ℕ) → packed word < 2 ^ 32
+unfolding packed
+packed-lt word = omega only (bit_and-two-pow-sub-one 32
+    (let halves = bit_and (bit_or (bit_and word 0x00ff00ff00ff00ff) (bit_and word 0x00ff00ff00ff00ff / 2 ^ 8)) 0x0000ffff0000ffff in
+      bit_or halves (halves / 2 ^ 16)))
+
+-- One of four numbers, as a lane of the vector that holds them.
+halved : (f : ℕ → ℕ) (a b c d i : ℕ) → i < 4 → at [ f a, f b, f c, f d ] i ≡ f (at [ a, b, c, d ] i)
+halved f a b c d = for_each 4 {Holds = λ i. at [ f a, f b, f c, f d ] i ≡ f (at [ a, b, c, d ] i)}
+    (refl, (refl, (refl, (refl, tt))))
+
+pub wide-weave-returns-clause-even : needs.wide-weave-returns-clause-even-goal
+wide-weave-returns-clause-even known i place inside at_place =
+    let block = at [ known.args.a, known.args.b, known.args.c, known.args.d ] i in
+    let low = ap (λ list. at list i) known.row-low.ensures.value ∙ halved (λ it. it % 2 ^ 64) _ _ _ _ i inside in
+    let high = ap (λ list. at list i) (known.row-high.ensures.value
+            ∙ (λ t. [ known.shr.ensures.value.1 t % 2 ^ 64, known.shr-2.ensures.value.1 t % 2 ^ 64, known.shr-3.ensures.value.1 t % 2 ^ 64, known.shr-4.ensures.value.1 t % 2 ^ 64 ]))
+          ∙ halved (λ it. it / 2 ^ 64 % 2 ^ 64) _ _ _ _ i inside in
+    let near : at known.and-column0.result i ≡ block / 2 ^ 0 % 2 ^ 32 =
+          known.and-column0.ensures.value i inside
+          ∙ ap₂ bit_and low (known.all.ensures.value i inside)
+          ∙ bit_and-two-pow-sub-one 32 (block % 2 ^ 64)
+          ∙ omega only in
+    let far : at known.and-column2.result i ≡ block / 2 ^ (64 + 0) % 2 ^ 32 =
+          known.and-column2.ensures.value i inside
+          ∙ ap₂ bit_and high (known.all-2.ensures.value i inside)
+          ∙ bit_and-two-pow-sub-one 32 (block / 2 ^ 64 % 2 ^ 64)
+          ∙ omega only in
+    ap (λ it. bit_at it place)
+      (known.or.ensures.value i inside ∙ ap (bit_or (at known.spread-bytes0.result i)) (known.up-bytes2.ensures.value i inside))
+    ∙ woven_word block _ _ _ _ 0 near far (known.spread-bytes0.ensures.value i inside) (known.spread.ensures.value i inside)
+        place at_place
+    ∙ ap (bit_at block) omega
+
+pub wide-weave-returns-clause-odd : needs.wide-weave-returns-clause-odd-goal
+wide-weave-returns-clause-odd known i place inside at_place =
+    let block = at [ known.args.a, known.args.b, known.args.c, known.args.d ] i in
+    let low = ap (λ list. at list i) known.row-low.ensures.value ∙ halved (λ it. it % 2 ^ 64) _ _ _ _ i inside in
+    let high = ap (λ list. at list i) (known.row-high.ensures.value
+            ∙ (λ t. [ known.shr.ensures.value.1 t % 2 ^ 64, known.shr-2.ensures.value.1 t % 2 ^ 64, known.shr-3.ensures.value.1 t % 2 ^ 64, known.shr-4.ensures.value.1 t % 2 ^ 64 ]))
+          ∙ halved (λ it. it / 2 ^ 64 % 2 ^ 64) _ _ _ _ i inside in
+    let near : at known.down-column1.result i ≡ block / 2 ^ 32 % 2 ^ 32 =
+          known.down-column1.ensures.value i inside ∙ ap (λ it. it / 2 ^ 32) low ∙ omega only in
+    let far : at known.down-column3.result i ≡ block / 2 ^ (64 + 32) % 2 ^ 32 =
+          known.down-column3.ensures.value i inside ∙ ap (λ it. it / 2 ^ 32) high ∙ omega only in
+    ap (λ it. bit_at it place)
+      (known.or-2.ensures.value i inside ∙ ap (bit_or (at known.spread-bytes1.result i)) (known.up-bytes3.ensures.value i inside))
+    ∙ woven_word block _ _ _ _ 32 near far (known.spread-bytes1.ensures.value i inside)
+        (known.spread-2.ensures.value i inside) place at_place
+
+pub wide-to_wide-returns : needs.wide-to_wide-returns-goal
+wide-to_wide-returns known i inside =
+    let all = known.args.blocks.now in
+    let blocks = group i all in
+    let words = [ known.weave-a.result.0, known.weave-b.result.0, known.weave-c.result.0, known.weave-d.result.0, known.weave-a.result.1, known.weave-b.result.1, known.weave-c.result.1, known.weave-d.result.1 ] in
+    let is : all ≡ [ known.element-blocks.value, known.element-blocks-5.value, known.element-blocks-9.value, known.element-blocks-13.value, known.element-blocks-2.value, known.element-blocks-6.value, known.element-blocks-10.value, known.element-blocks-14.value, known.element-blocks-3.value, known.element-blocks-7.value, known.element-blocks-11.value, known.element-blocks-15.value, known.element-blocks-4.value, known.element-blocks-8.value, known.element-blocks-12.value, known.element-blocks-16.value ] =
+          spelled_out all 0 16 known.ranges.blocks-length
+          ∙ (λ t. [ read all 0 known.element-blocks.is t, read all 1 known.element-blocks-5.is t, read all 2 known.element-blocks-9.is t, read all 3 known.element-blocks-13.is t, read all 4 known.element-blocks-2.is t, read all 5 known.element-blocks-6.is t, read all 6 known.element-blocks-10.is t, read all 7 known.element-blocks-14.is t, read all 8 known.element-blocks-3.is t, read all 9 known.element-blocks-7.is t, read all 10 known.element-blocks-11.is t, read all 11 known.element-blocks-15.is t, read all 12 known.element-blocks-4.is t, read all 13 known.element-blocks-8.is t, read all 14 known.element-blocks-12.is t, read all 15 known.element-blocks-16.is t ]) in
+    let block0 = for_each 4
+          {Holds = λ i. at [ known.element-blocks.value, known.element-blocks-2.value, known.element-blocks-3.value, known.element-blocks-4.value ] i ≡ at (group i all) 0}
+          (ap (λ it. at (group 0 it) 0) (sym is), (ap (λ it. at (group 1 it) 0) (sym is), (ap (λ it. at (group 2 it) 0) (sym is), (ap (λ it. at (group 3 it) 0) (sym is), tt)))) i inside in
+    let block1 = for_each 4
+          {Holds = λ i. at [ known.element-blocks-5.value, known.element-blocks-6.value, known.element-blocks-7.value, known.element-blocks-8.value ] i ≡ at (group i all) 1}
+          (ap (λ it. at (group 0 it) 1) (sym is), (ap (λ it. at (group 1 it) 1) (sym is), (ap (λ it. at (group 2 it) 1) (sym is), (ap (λ it. at (group 3 it) 1) (sym is), tt)))) i inside in
+    let block2 = for_each 4
+          {Holds = λ i. at [ known.element-blocks-9.value, known.element-blocks-10.value, known.element-blocks-11.value, known.element-blocks-12.value ] i ≡ at (group i all) 2}
+          (ap (λ it. at (group 0 it) 2) (sym is), (ap (λ it. at (group 1 it) 2) (sym is), (ap (λ it. at (group 2 it) 2) (sym is), (ap (λ it. at (group 3 it) 2) (sym is), tt)))) i inside in
+    let block3 = for_each 4
+          {Holds = λ i. at [ known.element-blocks-13.value, known.element-blocks-14.value, known.element-blocks-15.value, known.element-blocks-16.value ] i ≡ at (group i all) 3}
+          (ap (λ it. at (group 0 it) 3) (sym is), (ap (λ it. at (group 1 it) 3) (sym is), (ap (λ it. at (group 2 it) 3) (sym is), (ap (λ it. at (group 3 it) 3) (sym is), tt)))) i inside in
+    let woven : Woven 4 blocks (lane i words) =
+          λ word place within _ at_place.
+            for_each_plane {P = λ word. bit_at (at (lane i words) word) place ≡ bit_at (at blocks (word % 4)) (woven_from word place)}
+              (known.weave-a.ensures.even i place inside at_place
+                ∙ ap₂ bit_at {y = at blocks 0} {v = woven_from 0 place} block0 omega)
+              (known.weave-b.ensures.even i place inside at_place
+                ∙ ap₂ bit_at {y = at blocks 1} {v = woven_from 1 place} block1 omega)
+              (known.weave-c.ensures.even i place inside at_place
+                ∙ ap₂ bit_at {y = at blocks 2} {v = woven_from 2 place} block2 omega)
+              (known.weave-d.ensures.even i place inside at_place
+                ∙ ap₂ bit_at {y = at blocks 3} {v = woven_from 3 place} block3 omega)
+              (known.weave-a.ensures.odd i place inside at_place
+                ∙ ap₂ bit_at {y = at blocks 0} {v = woven_from 4 place} block0 omega)
+              (known.weave-b.ensures.odd i place inside at_place
+                ∙ ap₂ bit_at {y = at blocks 1} {v = woven_from 5 place} block1 omega)
+              (known.weave-c.ensures.odd i place inside at_place
+                ∙ ap₂ bit_at {y = at blocks 2} {v = woven_from 6 place} block2 omega)
+              (known.weave-d.ensures.odd i place inside at_place
+                ∙ ap₂ bit_at {y = at blocks 3} {v = woven_from 7 place} block3 omega)
+              word within in
+    let long : length blocks ≡ 4 =
+          ap (λ it. length (group i it)) is
+          ∙ for_each 4 {Holds = λ i. length (group i [ known.element-blocks.value, known.element-blocks-5.value, known.element-blocks-9.value, known.element-blocks-13.value, known.element-blocks-2.value, known.element-blocks-6.value, known.element-blocks-10.value, known.element-blocks-14.value, known.element-blocks-3.value, known.element-blocks-7.value, known.element-blocks-11.value, known.element-blocks-15.value, known.element-blocks-4.value, known.element-blocks-8.value, known.element-blocks-12.value, known.element-blocks-16.value ]) ≡ 4}
+              (refl, (refl, (refl, (refl, tt)))) i inside in
+    converted (lane i known.transpose.result) blocks long
+      (planes_hold blocks (lane i words) (lane i known.transpose.result) woven (known.transpose.ensures.value i inside))
+
+pub wide-beside-returns : needs.wide-beside-returns-goal
+wide-beside-returns known =
+    ap (bit_or known.args.low) {y = known.args.high * 2 ^ 64} (omega known.shl.ensures.value)
+    ∙ beside 64 known.args.low known.args.high known.ranges.low
+
+pub wide-unweave-returns : needs.wide-unweave-returns-goal
+wide-unweave-returns known i inside =
+    let even = at known.args.even i in
+    let odd = at known.args.odd i in
+    let a = packed even in
+    let b = packed odd in
+    let c = packed (even / 2 ^ 8) in
+    let d = packed (odd / 2 ^ 8) in
+    let fits_a = packed-lt even in
+    let fits_b = packed-lt odd in
+    let fits_c = packed-lt (even / 2 ^ 8) in
+    let fits_d = packed-lt (odd / 2 ^ 8) in
+    let column2 = known.gather-column2.ensures.value i inside ∙ ap packed (known.down.ensures.value i inside) in
+    let column3 = known.gather-column3.ensures.value i inside ∙ ap packed (known.down-2.ensures.value i inside) in
+    let low : at known.words-low.result i ≡ a + b * 2 ^ 32 =
+          ap (λ list. at list i) known.words-low.ensures.value
+          ∙ known.or.ensures.value i inside
+          ∙ ap₂ bit_or (known.gather-column0.ensures.value i inside)
+              (known.up.ensures.value i inside ∙ ap (λ it. it * 2 ^ 32 % 2 ^ 64) (known.gather-column1.ensures.value i inside)
+                ∙ omega only fits_b)
+          ∙ beside 32 a b fits_a in
+    let high : at known.words-high.result i ≡ c + d * 2 ^ 32 =
+          ap (λ list. at list i) known.words-high.ensures.value
+          ∙ known.or-2.ensures.value i inside
+          ∙ ap₂ bit_or column2
+              (known.up-2.ensures.value i inside ∙ ap (λ it. it * 2 ^ 32 % 2 ^ 64) column3 ∙ omega only fits_d)
+          ∙ beside 32 c d fits_c in
+    let each = for_each 4
+          {Holds = λ i. at [ known.beside.result, known.beside-2.result, known.beside-3.result, known.beside-4.result ] i
+              ≡ at known.words-low.result i + at known.words-high.result i * 2 ^ 64}
+          (known.beside.ensures.value ∙ ap₂ (λ low high. low + high * 2 ^ 64) (sym (read _ 0 known.element-low.is)) (sym (read _ 0 known.element-high.is)),
+            (known.beside-2.ensures.value ∙ ap₂ (λ low high. low + high * 2 ^ 64) (sym (read _ 1 known.element-low-2.is)) (sym (read _ 1 known.element-high-2.is)),
+            (known.beside-3.ensures.value ∙ ap₂ (λ low high. low + high * 2 ^ 64) (sym (read _ 2 known.element-low-3.is)) (sym (read _ 2 known.element-high-3.is)),
+            (known.beside-4.ensures.value ∙ ap₂ (λ low high. low + high * 2 ^ 64) (sym (read _ 3 known.element-low-4.is)) (sym (read _ 3 known.element-high-4.is)), tt)))) i inside in
+    each
+    ∙ ap₂ (λ low high. low + high * 2 ^ 64) low high
+    ∙ omega only
+    ∙ sym (numbered a b c d fits_a fits_b fits_c fits_d)
+
+pub wide-from_wide-returns : needs.wide-from_wide-returns-goal
+wide-from_wide-returns known i inside =
+    let planes = lane i known.args.planes in
+    let all = known.transpose-a.result in
+    let rows = [ known.element-value.value, known.element-value-2.value, known.element-value-3.value, known.element-value-4.value, known.element-value-5.value, known.element-value-6.value, known.element-value-7.value, known.element-value-8.value ] in
+    let is : all ≡ rows = told-planes all known.transpose-a.range-length known.element-value.is known.element-value-2.is known.element-value-3.is known.element-value-4.is known.element-value-5.is known.element-value-6.is known.element-value-7.is known.element-value-8.is in
+    let words = lane i rows in
+    let crossed : Transposed planes words = subst (λ it. Transposed planes (lane i it)) is (known.transpose-a.ensures.value i inside) in
+    let small : (word : ℕ) → packed word < 2 ^ 32 = packed-lt in
+    let fits : (index : ℕ) → index < 8 → at words index < 2 ^ 64 =
+          for_each_plane {P = λ index. at words index < 2 ^ 64} (known.ranges-a.a-lanes i inside) (known.ranges-b.b-lanes i inside) (known.ranges-c.c-lanes i inside) (known.ranges-d.d-lanes i inside) (known.ranges-e.e-lanes i inside) (known.ranges-f.f-lanes i inside) (known.ranges-g.g-lanes i inside) (known.ranges-h.h-lanes i inside) in
+    let block : (index : ℕ) → index < 4
+            → of_little_endian (bytes_of 4 [ packed (at words index), packed (at words (index + 4)),
+                packed (at words index / 2 ^ 8), packed (at words (index + 4) / 2 ^ 8) ])
+              ≡ block_of planes index =
+          λ index which.
+            let even = at words index in
+            let odd = at words (index + 4) in
+            let fits_even = fits index (omega only which) in
+            let fits_odd = fits (index + 4) (omega only which) in
+            gathered_block planes words index _ _ _ _ crossed which (small _, (small _, (small _, (small _, tt))))
+              (packed-is even fits_even) (packed-is odd fits_odd) (packed-is (even / 2 ^ 8) (omega only fits_even))
+              (packed-is (odd / 2 ^ 8) (omega only fits_odd))
+              (subst (λ it. it < 2 ^ 128) (sym (numbered _ _ _ _ (small _) (small _) (small _) (small _)))
+                (omega only (small even, small odd, small (even / 2 ^ 8), small (odd / 2 ^ 8)))) in
+    let ordered = for_each 4
+          {Holds = λ i. group i [ known.element-first.value, known.element-second.value, known.element-third.value, known.element-fourth.value, known.element-first-2.value, known.element-second-2.value, known.element-third-2.value, known.element-fourth-2.value, known.element-first-3.value, known.element-second-3.value, known.element-third-3.value, known.element-fourth-3.value, known.element-first-4.value, known.element-second-4.value, known.element-third-4.value, known.element-fourth-4.value ]
+              ≡ [ at known.unweave-first.result i, at known.unweave-second.result i, at known.unweave-third.result i, at known.unweave-fourth.result i ]}
+          ((λ t. [ sym (read _ 0 known.element-first.is) t, sym (read _ 0 known.element-second.is) t, sym (read _ 0 known.element-third.is) t, sym (read _ 0 known.element-fourth.is) t ]),
+            ((λ t. [ sym (read _ 1 known.element-first-2.is) t, sym (read _ 1 known.element-second-2.is) t, sym (read _ 1 known.element-third-2.is) t, sym (read _ 1 known.element-fourth-2.is) t ]),
+            ((λ t. [ sym (read _ 2 known.element-first-3.is) t, sym (read _ 2 known.element-second-3.is) t, sym (read _ 2 known.element-third-3.is) t, sym (read _ 2 known.element-fourth-3.is) t ]),
+            ((λ t. [ sym (read _ 3 known.element-first-4.is) t, sym (read _ 3 known.element-second-4.is) t, sym (read _ 3 known.element-third-4.is) t, sym (read _ 3 known.element-fourth-4.is) t ]), tt)))) i inside in
+    ap blocks_in
+      (ordered
+        ∙ (λ t. [ (known.unweave-first.ensures.value i inside ∙ block 0 omega) t, (known.unweave-second.ensures.value i inside ∙ block 1 omega) t, (known.unweave-third.ensures.value i inside ∙ block 2 omega) t, (known.unweave-fourth.ensures.value i inside ∙ block 3 omega) t ]))
+    ∙ gathered planes

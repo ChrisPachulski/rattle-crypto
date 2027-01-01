@@ -1,0 +1,27 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.crypto_mac.crate.given use hkdf_expand_from-given, masked-given
+from Prim.Native.Nat use bit_xor
+from native.List use get_or, length, take
+from RattleGenerated.Prelude use List, [], ℕ, ◌+◌, ◌-◌, ◌*◌, ◌^◌, ◌<◌, ◌≡◌, ◌≤◌
+from Rattle.crypto_fips180.specs.Hkdf256 use output_block, output_blocks
+from Rattle.crypto_mac.specs use Keyed
+
+-- The bytes so far.
+abbrev pub masked {𝓁} : masked-given {𝓁, _}
+masked = record {
+  loop-i = λ now. (k : ℕ) → k < now.i → get_or now.out k 0 ≡ bit_xor now.mask (get_or now.block k 0);
+}
+
+-- The blocks so far, of which the last is kept.
+abbrev pub hkdf_expand_from {𝓁} : hkdf_expand_from-given {𝓁, _}
+hkdf_expand_from = record {
+  loop-i = λ now.
+    (length now.okm.old ≡ length now.args.okm.old)
+    × (now.have ≤ 32)
+    × ((prk : List ℕ) → Keyed now.mac.now prk [] → length now.info.now ≤ 2 ^ 61 - 98 →
+        (take now.have now.last ≡ output_block prk now.info.now now.i)
+        × (take (32 * now.i) now.okm.old ≡ take now.len (output_blocks prk now.info.now now.i))
+        × (length (output_blocks prk now.info.now now.i) ≡ 32 * now.i));
+}

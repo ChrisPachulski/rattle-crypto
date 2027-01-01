@@ -1,0 +1,97 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Hmac ⦃this_target : ThisTarget⦄ where
+
+-- HMAC-SHA-256.
+
+from Rattle.crypto_mac.crate.needs use
+    hkdf_extract-returns-goal, impl-HmacSha256-finalize-returns-goal, impl-HmacSha256-new-returns-goal,
+    impl-HmacSha256-update-returns-goal, key_block-returns-goal, masked-returns-goal
+from Rattle.crypto_fips180.specs.Hmac256 use hmac, wrap, xor
+from Rattle.crypto_fips180.specs.Sha256 use init, pad, sha256, update_multi
+from Rattle.crypto_fips180.specs.Lemmas.Bytes256 use length-bytes_of_words
+from Rattle.crypto_mac.specs use Keyed
+from Rattle.crypto_sha256.specs use Absorbed
+from Prim.Native.Nat use bit_xor, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌^◌, ◌≤◌
+from native.Bool use leb, leb-eq-false_iff, leb-eq-true_iff
+from native.List use drop-replicate, ext_get_or, get_or, get_or-map_of_lt, length, length-append, length-map, length-replicate, length-take, replicate, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub masked-returns {𝓁} : masked-returns-goal {𝓁}
+masked-returns known =
+    let b = known.args.block in
+    let x = known.args.mask in
+    ext_get_or 0 known.loop-i.out (xor x b)
+      (known.ranges-loop-i.out-length ∙ sym (length-map b (λ c. bit_xor x c) ∙ known.ranges.block-length))
+      (λ k lt. known.loop-i.invariant k (omega (lt, known.ranges-loop-i.out-length, known.loop-i-test.is))
+          ∙ sym (get_or-map_of_lt b 0 0 k (λ c. bit_xor x c) (omega (lt, known.ranges-loop-i.out-length, known.ranges.block-length))))
+
+pub key_block-returns {𝓁} : key_block-returns-goal {𝓁}
+key_block-returns known = λ le.
+    let key = known.args.key.now in
+    let n = known.len.ensures.value in
+    elim known.if-len-le64.branch [
+      inl way ↦
+        let t : leb (length key) 64 ≡ true = (leb-eq-true_iff (length key) 64).1 (omega (n, way.if-len-le64.is)) in
+        let c : length key ≡ way.len-then-len-le64.result = sym way.len-then-len-le64.ensures.value in
+        way.block-is ∙ way.index.ensures.value.1
+          ∙ ap₂ (λ p r. p ++ r) way.copy_from_slice.ensures.value
+              (drop-replicate way.len-then-len-le64.result 64 0 ∙ ap (λ k. replicate (64 - k) 0) (sym c))
+          ∙ sym (ap (λ c. cond c key (sha256 key) ++ replicate (64 - length (cond c key (sha256 key))) 0) t)
+    | inr way ↦
+        let t : leb (length key) 64 ≡ false = (leb-eq-false_iff (length key) 64).1 (omega (n, way.if-len-le64.is)) in
+        let h : way.sha256.result ≡ sha256 key = way.sha256.ensures.value le in
+        let l : length (sha256 key) ≡ 32 = ap length (sym h) ∙ way.sha256.range-length in
+        way.block-is ∙ way.index-else-len-le64.ensures.value.1
+          ∙ ap₂ (λ p r. p ++ r) (way.copy_from_slice-else-len-le64.ensures.value ∙ h)
+              (drop-replicate 32 64 0 ∙ ap (λ k. replicate (64 - k) 0) (sym l))
+          ∙ sym (ap (λ c. cond c key (sha256 key) ++ replicate (64 - length (cond c key (sha256 key))) 0) t)
+    ]
+
+pub impl-HmacSha256-new-returns {𝓁} : impl-HmacSha256-new-returns-goal {𝓁}
+impl-HmacSha256-new-returns known = λ le.
+    let w = known.key_block-block.ensures.value le in
+    ( subst (Absorbed known.borrow-update.new) (known.masked.ensures.value ∙ ap (xor 0x36) w ∙ sym (append-nil _))
+        (known.update.ensures.value [] known.new-inner.ensures.value)
+    , subst (Absorbed known.borrow-update-2.new) (known.masked-2.ensures.value ∙ ap (xor 0x5c) w)
+        (known.update-2.ensures.value [] known.new-outer.ensures.value) )
+
+pub impl-HmacSha256-update-returns {𝓁} : impl-HmacSha256-update-returns-goal {𝓁}
+impl-HmacSha256-update-returns known = λ key m h.
+    subst (λ s. Keyed s key (m ++ known.args.data.now)) (sym known.end-self)
+      ( subst (Absorbed known.borrow-update.new) (append_assoc (xor 0x36 (wrap key)) m known.args.data.now)
+          (known.update.ensures.value (xor 0x36 (wrap key) ++ m) h.0)
+      , h.1 )
+
+pub length-sha256 : (m : List ℕ) → length (sha256 m) ≤ 32
+length-sha256 m =
+    let H = update_multi init (m ++ pad (length m)) in
+    omega (length-bytes_of_words (take 8 H), length-take 8 H)
+
+-- The padded key is a block.
+pub length-wrap : (key : List ℕ) → length (wrap key) ≡ 64
+length-wrap key =
+    let k = cond (leb (length key) 64) key (sha256 key) in
+    let le : length k ≤ 64 = grind (length-sha256 key, leb-eq-true_iff (length key) 64) in
+    length-append k (replicate (64 - length k) 0) ∙ omega (length-replicate {A = ℕ} (64 - length k) 0, le)
+
+pub length-masked : (x : ℕ) (key m : List ℕ) → length (xor x (wrap key) ++ m) ≡ 64 + length m
+length-masked x key m =
+    length-append (xor x (wrap key)) m ∙ ap (λ n. n + length m) (length-map (wrap key) (λ c. bit_xor x c) ∙ length-wrap key)
+
+pub impl-HmacSha256-finalize-returns {𝓁} : impl-HmacSha256-finalize-returns-goal {𝓁}
+impl-HmacSha256-finalize-returns known = λ key m le h.
+    let tag : known.finalize-tag.result ≡ sha256 (xor 0x36 (wrap key) ++ m) =
+        known.finalize-tag.ensures.value (xor 0x36 (wrap key) ++ m) (omega (length-masked 0x36 key m, le)) h.0 in
+    known.finalize.ensures.value (xor 0x5c (wrap key) ++ known.finalize-tag.result)
+        (omega (length-masked 0x5c key known.finalize-tag.result, known.finalize-tag.range-length))
+        (known.update.ensures.value (xor 0x5c (wrap key)) h.1)
+      ∙ ap (λ t. sha256 (xor 0x5c (wrap key) ++ t)) tag
+
+pub hkdf_extract-returns {𝓁} : hkdf_extract-returns-goal {𝓁}
+hkdf_extract-returns known = λ ls li.
+    let salt = known.args.salt.now in
+    let ikm = known.args.ikm.now in
+    known.finalize.ensures.value salt ikm li (known.update.ensures.value salt [] (known.new-mac.ensures.value ls))

@@ -1,0 +1,36 @@
+-- Numbers as limbs of 64 bits, the lowest first.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from native.List use get_or, length
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub word : ℕ
+word = 2 ^ 64
+
+-- Σ limbs[i] * 2^(64 i).
+abbrev pub value : (limbs : List ℕ) → ℕ
+value [] = 0
+value (limb ∷ rest) = limb + word * value rest
+
+-- The number of the first `count` limbs.
+abbrev pub low : (count : ℕ) (limbs : List ℕ) → ℕ
+low zero limbs = 0
+low (suc i) limbs = low i limbs + get_or limbs i 0 * word ^ i
+
+-- An odd modulus of at least two limbs, whose last isn't zero, and -1 / modulus modulo 2^64.
+abbrev pub a_modulus : (modulus : List ℕ) (inverse : ℕ) → Type 0
+a_modulus modulus inverse =
+    (2 ≤ length modulus)
+    × (value modulus % 2 ≡ 1)
+    × (word ^ (length modulus - 1) ≤ value modulus)
+    × ((get_or modulus 0 0 * inverse + 1) % word ≡ 0)
+
+-- Two numbers below the modulus, of as many limbs.
+abbrev pub operands : (left right modulus : List ℕ) (inverse : ℕ) → Type 0
+operands left right modulus inverse =
+    a_modulus modulus inverse
+    × (length left ≡ length modulus)
+    × (length right ≡ length modulus)
+    × (value left < value modulus)
+    × (value right < value modulus)

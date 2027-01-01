@@ -1,0 +1,117 @@
+-- The mixing function G and a round of F, on vectors whose sixteen words are written out.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌
+from Rattle.crypto_rfc7693.specs.Blake2s use F, G, folded, initial, rotr, round, rounds
+from native.List use get_or, set
+from std.Bool use Bool
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- What G makes of the four words that it changes.
+unfoldable pub mixed : (a b c d x y : ℕ) → ℕ × ℕ × ℕ × ℕ
+mixed a b c d x y =
+  let a = (a + b + x) % 2 ^ 32 in
+  let d = rotr (bit_xor d a) 16 in
+  let c = (c + d) % 2 ^ 32 in
+  let b = rotr (bit_xor b c) 12 in
+  let a = (a + b + y) % 2 ^ 32 in
+  let d = rotr (bit_xor d a) 8 in
+  let c = (c + d) % 2 ^ 32 in
+  let b = rotr (bit_xor b c) 7 in
+  (a, b, c, d)
+
+pub G-0 : (v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 x y : ℕ)
+    → G [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15 ] 0 4 8 12 x y
+      ≡ [ (mixed v0 v4 v8 v12 x y).0, v1, v2, v3, (mixed v0 v4 v8 v12 x y).1, v5, v6, v7,
+          (mixed v0 v4 v8 v12 x y).2, v9, v10, v11, (mixed v0 v4 v8 v12 x y).3, v13, v14, v15 ]
+unfolding G mixed
+G-0 v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 x y = refl
+
+pub G-1 : (v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 x y : ℕ)
+    → G [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15 ] 1 5 9 13 x y
+      ≡ [ v0, (mixed v1 v5 v9 v13 x y).0, v2, v3, v4, (mixed v1 v5 v9 v13 x y).1, v6, v7,
+          v8, (mixed v1 v5 v9 v13 x y).2, v10, v11, v12, (mixed v1 v5 v9 v13 x y).3, v14, v15 ]
+unfolding G mixed
+G-1 v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 x y = refl
+
+pub G-2 : (v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 x y : ℕ)
+    → G [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15 ] 2 6 10 14 x y
+      ≡ [ v0, v1, (mixed v2 v6 v10 v14 x y).0, v3, v4, v5, (mixed v2 v6 v10 v14 x y).1, v7,
+          v8, v9, (mixed v2 v6 v10 v14 x y).2, v11, v12, v13, (mixed v2 v6 v10 v14 x y).3, v15 ]
+unfolding G mixed
+G-2 v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 x y = refl
+
+pub G-3 : (v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 x y : ℕ)
+    → G [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15 ] 3 7 11 15 x y
+      ≡ [ v0, v1, v2, (mixed v3 v7 v11 v15 x y).0, v4, v5, v6, (mixed v3 v7 v11 v15 x y).1,
+          v8, v9, v10, (mixed v3 v7 v11 v15 x y).2, v12, v13, v14, (mixed v3 v7 v11 v15 x y).3 ]
+unfolding G mixed
+G-3 v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 x y = refl
+
+pub G-4 : (v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 x y : ℕ)
+    → G [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15 ] 0 5 10 15 x y
+      ≡ [ (mixed v0 v5 v10 v15 x y).0, v1, v2, v3, v4, (mixed v0 v5 v10 v15 x y).1, v6, v7,
+          v8, v9, (mixed v0 v5 v10 v15 x y).2, v11, v12, v13, v14, (mixed v0 v5 v10 v15 x y).3 ]
+unfolding G mixed
+G-4 v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 x y = refl
+
+pub G-5 : (v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 x y : ℕ)
+    → G [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15 ] 1 6 11 12 x y
+      ≡ [ v0, (mixed v1 v6 v11 v12 x y).0, v2, v3, v4, v5, (mixed v1 v6 v11 v12 x y).1, v7,
+          v8, v9, v10, (mixed v1 v6 v11 v12 x y).2, (mixed v1 v6 v11 v12 x y).3, v13, v14, v15 ]
+unfolding G mixed
+G-5 v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 x y = refl
+
+pub G-6 : (v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 x y : ℕ)
+    → G [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15 ] 2 7 8 13 x y
+      ≡ [ v0, v1, (mixed v2 v7 v8 v13 x y).0, v3, v4, v5, v6, (mixed v2 v7 v8 v13 x y).1,
+          (mixed v2 v7 v8 v13 x y).2, v9, v10, v11, v12, (mixed v2 v7 v8 v13 x y).3, v14, v15 ]
+unfolding G mixed
+G-6 v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 x y = refl
+
+pub G-7 : (v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 x y : ℕ)
+    → G [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15 ] 3 4 9 14 x y
+      ≡ [ v0, v1, v2, (mixed v3 v4 v9 v14 x y).0, (mixed v3 v4 v9 v14 x y).1, v5, v6, v7,
+          v8, (mixed v3 v4 v9 v14 x y).2, v10, v11, v12, v13, (mixed v3 v4 v9 v14 x y).3, v15 ]
+unfolding G mixed
+G-7 v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 x y = refl
+
+-- A round, given its sixteen words in the order in which it takes them.
+unfoldable pub round_with : (v : List ℕ) (x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 : ℕ) → List ℕ
+round_with v x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 =
+  let v = G v 0 4 8 12 x0 x1 in
+  let v = G v 1 5 9 13 x2 x3 in
+  let v = G v 2 6 10 14 x4 x5 in
+  let v = G v 3 7 11 15 x6 x7 in
+  let v = G v 0 5 10 15 x8 x9 in
+  let v = G v 1 6 11 12 x10 x11 in
+  let v = G v 2 7 8 13 x12 x13 in
+  G v 3 4 9 14 x14 x15
+
+-- The same, by what `mixed` makes of each column and then of each diagonal.
+unfoldable pub round_rows : (v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 : ℕ) → List ℕ
+round_rows v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 =
+  let p0 = mixed v0 v4 v8 v12 x0 x1 in
+  let p1 = mixed v1 v5 v9 v13 x2 x3 in
+  let p2 = mixed v2 v6 v10 v14 x4 x5 in
+  let p3 = mixed v3 v7 v11 v15 x6 x7 in
+  let p4 = mixed p0.0 p1.1 p2.2 p3.3 x8 x9 in
+  let p5 = mixed p1.0 p2.1 p3.2 p0.3 x10 x11 in
+  let p6 = mixed p2.0 p3.1 p0.2 p1.3 x12 x13 in
+  let p7 = mixed p3.0 p0.1 p1.2 p2.3 x14 x15 in
+  [ p4.0, p5.0, p6.0, p7.0, p7.1, p4.1, p5.1, p6.1, p6.2, p7.2, p4.2, p5.2, p5.3, p6.3, p7.3, p4.3 ]
+
+pub round_with-rows : (v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 : ℕ)
+    → round_with [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15 ] x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15
+      ≡ round_rows v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15
+unfolding round_with round_rows
+round_with-rows v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 =
+    rw (G-0, G-1, G-2, G-3, G-4, G-5, G-6, G-7) refl
+
+-- F looks at an offset modulo 2^64.
+pub F-offset : (h m : List ℕ) (t : ℕ) (f : Bool) → F h m (t % 2 ^ 64) f ≡ F h m t f
+unfolding F initial
+F-offset h m t f =
+    let low : t % 2 ^ 64 % 2 ^ 32 ≡ t % 2 ^ 32 = omega in
+    let high : t % 2 ^ 64 / 2 ^ 32 % 2 ^ 32 ≡ t / 2 ^ 32 % 2 ^ 32 = omega in
+    rw (low, high) refl

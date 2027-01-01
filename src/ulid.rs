@@ -5,11 +5,11 @@ use std::fmt;
 use std::str::FromStr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use rattle_crypto_core::ids::ulid as core;
+
 use crate::rand::random;
 
 pub const ULID_LEN: usize = 26;
-
-static ALPHABET: [u8; 32] = *b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 const RANDOM_MASK: u128 = (1 << 80) - 1;
 const TIME_MASK: u64 = (1 << 48) - 1;
@@ -58,18 +58,11 @@ impl Ulid {
     /// Reads either case. A first character above '7' loses its high bits, as
     /// in the `ulid` crate.
     pub fn from_string(encoded: &str) -> Result<Ulid, DecodeError> {
-        if encoded.len() != ULID_LEN {
-            return Err(DecodeError::InvalidLength);
+        match core::decode(encoded.as_bytes()) {
+            Ok(value) => Ok(Ulid(value)),
+            Err(core::DecodeError::InvalidLength) => Err(DecodeError::InvalidLength),
+            Err(core::DecodeError::InvalidChar) => Err(DecodeError::InvalidChar),
         }
-        let mut value: u128 = 0;
-        for symbol in encoded.bytes() {
-            let upper = symbol.to_ascii_uppercase();
-            let Some(digit) = ALPHABET.iter().position(|&c| c == upper) else {
-                return Err(DecodeError::InvalidChar);
-            };
-            value = (value << 5) | digit as u128;
-        }
-        Ok(Ulid(value))
     }
 
     pub const fn nil() -> Ulid {
@@ -103,12 +96,7 @@ impl Ulid {
 
 impl fmt::Display for Ulid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut text = [0u8; ULID_LEN];
-        let mut value = self.0;
-        for symbol in text.iter_mut().rev() {
-            *symbol = ALPHABET[(value & 31) as usize];
-            value >>= 5;
-        }
+        let text = core::encode(self.0);
         f.write_str(std::str::from_utf8(&text).unwrap_or(""))
     }
 }

@@ -1,0 +1,73 @@
+-- From Montgomery products to powers. R is 2^(64 k), and n is odd.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Nat use mod-eq_of_lt, mod-mod, mul-mod-mod, mul_assoc, pow-add, pow-suc
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+from Rattle.crypto_rsa.specs.Limbs use word
+from Rattle.crypto_rsa.specs.Lemmas.Modular use cancels-word, mul-cong
+
+-- The product of two numbers that carry a factor R, divided by R, carries it once.
+pub scaled-product : (n k r a b x y : ℕ) → n % 2 ≡ 1 → r < n →
+    (word ^ k * r) % n ≡ (a * b) % n → a ≡ (word ^ k * x) % n → b ≡ (word ^ k * y) % n →
+    r ≡ (word ^ k * (x * y)) % n
+scaled-product n k r a b x y odd below e ea eb =
+    let R = word ^ k in
+    let ma : a % n ≡ (R * x) % n = ap (λ z. z % n) ea ∙ mod-mod (R * x) n in
+    let mb : b % n ≡ (R * y) % n = ap (λ z. z % n) eb ∙ mod-mod (R * y) n in
+    let turn : (R * x) * (R * y) ≡ R * (R * (x * y)) = omega in
+    sym (mod-eq_of_lt below)
+      ∙ cancels-word n k odd r (R * (x * y)) (e ∙ mul-cong n ma mb ∙ ap (λ z. z % n) turn)
+
+-- If one factor is plain, so is the result.
+pub plain-product : (n k r a y x : ℕ) → n % 2 ≡ 1 → r < n →
+    (word ^ k * r) % n ≡ (a * y) % n → a ≡ (word ^ k * x) % n → r ≡ (x * y) % n
+plain-product n k r a y x odd below e ea =
+    let R = word ^ k in
+    let ma : a % n ≡ (R * x) % n = ap (λ z. z % n) ea ∙ mod-mod (R * x) n in
+    sym (mod-eq_of_lt below)
+      ∙ cancels-word n k odd r (x * y) (e ∙ mul-cong n {c = y} {d = y} ma refl ∙ ap (λ z. z % n) (mul_assoc R x y))
+
+-- R * R gives a number its factor R.
+pub scales : (n k r s q : ℕ) → n % 2 ≡ 1 → r < n →
+    (word ^ k * r) % n ≡ (s * q) % n → q ≡ (word ^ k * word ^ k) % n → r ≡ (word ^ k * s) % n
+scales n k r s q odd below e eq =
+    let R = word ^ k in
+    let turn : s * (R * R) ≡ R * (R * s) = omega in
+    sym (mod-eq_of_lt below)
+      ∙ cancels-word n k odd r (R * s) (e ∙ ap (λ z. (s * z) % n) eq ∙ mul-mod-mod s (R * R) n ∙ ap (λ z. z % n) turn)
+
+pub even-power : (b e : ℕ) → e % 2 ≡ 0 → b ^ (e / 2) * b ^ (e / 2) ≡ b ^ e
+even-power b e h = sym (pow-add b (e / 2) (e / 2)) ∙ ap (λ k. b ^ k) {x = e / 2 + e / 2} {y = e} omega
+
+pub odd-power : (b e : ℕ) → e % 2 ≡ 1 → b ^ (e / 2) * b ^ (e / 2) * b ≡ b ^ e
+odd-power b e h =
+    ap (λ z. z * b) (sym (pow-add b (e / 2) (e / 2))) ∙ sym (pow-suc b (e / 2 + e / 2))
+      ∙ ap (λ k. b ^ k) {x = suc (e / 2 + e / 2)} {y = e} omega
+
+-- ── R * R ─────────────────────────────────────────────────────────────────────────────────────
+
+pub doubled : (n start x x' i : ℕ) → x' ≡ (2 * x) % n → x ≡ (start * 2 ^ i) % n → x' ≡ (start * 2 ^ suc i) % n
+doubled n start x x' i e before =
+    let turn : 2 * (start * 2 ^ i) ≡ start * 2 ^ suc i = omega in
+    e ∙ ap (λ z. (2 * z) % n) before ∙ mul-mod-mod 2 (start * 2 ^ i) n ∙ ap (λ z. z % n) turn
+
+-- A power of two whose top limb is `bit`, doubled `spare` times, is R.
+pub reaches-R : (k bit spare : ℕ) → bit * 2 ^ spare ≡ word →
+    (bit * word ^ k) * 2 ^ (spare + suc k) ≡ word ^ suc k * 2 ^ suc k
+reaches-R k bit spare e =
+    ap (λ z. (bit * word ^ k) * z) (pow-add 2 spare (suc k))
+      ∙ turn bit (word ^ k) (2 ^ spare) (2 ^ suc k)
+      ∙ ap (λ z. z * word ^ k * 2 ^ suc k) e
+      ∙ ap (λ z. z * 2 ^ suc k) {x = word * word ^ k} {y = word ^ suc k} omega
+  where
+    turn : (a b c d : ℕ) → (a * b) * (c * d) ≡ a * c * b * d
+    turn a b c d = omega
+
+pub squared : (k j : ℕ) → 2 ^ (k * 2 ^ j) * 2 ^ (k * 2 ^ j) ≡ 2 ^ (k * 2 ^ suc j)
+squared k j = sym (pow-add 2 (k * 2 ^ j) (k * 2 ^ j)) ∙ ap (λ z. 2 ^ z) {x = k * 2 ^ j + k * 2 ^ j} {y = k * 2 ^ suc j} omega
+
+pub ends : (k : ℕ) → 2 ^ (k * 2 ^ 6) ≡ word ^ k
+ends zero = refl
+ends (suc k) =
+    ap (λ z. 2 ^ z) {x = suc k * 64} {y = k * 64 + 64} omega ∙ pow-add 2 (k * 64) 64
+      ∙ ap (λ z. z * word) (ends k) ∙ sym (pow-suc word k)

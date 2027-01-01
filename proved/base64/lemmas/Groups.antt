@@ -1,0 +1,221 @@
+-- What the words of src/block.rt hold, as the groups of specs/Rfc4648.antt; and encoding and
+-- decoding of a text in two parts.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use drop_of_length-le, get_elem?, length-append
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, ◌∙◌
+from std.Path use sym as flip
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.crypto_base64.types use DecodeError, Padding
+from Rattle.crypto_base64.specs.Rfc4648 use
+    Answer, and_then, decode_from, encode, given, group4, quad, sym, val
+from Rattle.crypto_base64.specs.Words use
+    ONES, big_endian, body, close_gaps, ends, join, little_endian, of_be, of_le, spread, symbols, symbols_raw,
+    three, values, values_raw, wrongs, wrongs_raw
+from Rattle.crypto_base64.specs.Lemmas.Lanes use Below, Eight, Holds, lanes, lanes-ext
+from Rattle.crypto_base64.specs.Lemmas.Lanewise use sym-of, symbols-lanes, val-of, values-lanes, wrongs-lanes
+from Rattle.crypto_base64.specs.Lemmas.Gaps use close-values, spread-bytes
+from Rattle.crypto_base64.specs.Lemmas.Exact use sym-ascii, sym-val
+
+-- ---- Encoding
+
+symbols-with : (url : Bool) (x : ℕ)
+    → symbols_raw (cond url 49 3 * ONES) (cond url 13 15 * ONES) x ≡ symbols url ONES (2 ^ 64) x
+unfolding symbols symbols_raw
+symbols-with true x = refl
+symbols-with false x = refl
+
+be-lanes : (a b c d e f g h : ℕ)
+    → a < 256 → b < 256 → c < 256 → d < 256 → e < 256 → f < 256 → g < 256 → h < 256
+    → big_endian 8 (lanes 8 (λ t. t) [ h, g, f, e, d, c, b, a ]) ≡ [ a, b, c, d, e, f, g, h ]
+be-lanes a b c d e f g h ha hb hc hd he hf hg hh =
+    let x = lanes 8 (λ t. t) [ h, g, f, e, d, c, b, a ] in
+    let p0 : x / 2 ^ 56 % 256 ≡ a = omega in
+    let p1 : x / 2 ^ 48 % 256 ≡ b = omega in
+    let p2 : x / 2 ^ 40 % 256 ≡ c = omega in
+    let p3 : x / 2 ^ 32 % 256 ≡ d = omega in
+    let p4 : x / 2 ^ 24 % 256 ≡ e = omega in
+    let p5 : x / 2 ^ 16 % 256 ≡ f = omega in
+    let p6 : x / 2 ^ 8 % 256 ≡ g = omega in
+    let p7 : x / 2 ^ 0 % 256 ≡ h = omega in
+    λ i. [ p0 i, p1 i, p2 i, p3 i, p4 i, p5 i, p6 i, p7 i ]
+
+abbrev pub chars : (up_63 down_62 x : ℕ) → List ℕ
+chars up_63 down_62 x = big_endian 8 (symbols_raw up_63 down_62 (spread x))
+
+-- The characters of six bytes.
+pub chars-of : (url : Bool) (a b c d e f g h : ℕ)
+    → a < 256 → b < 256 → c < 256 → d < 256 → e < 256 → f < 256 → g < 256 → h < 256
+    → chars (cond url 49 3 * ONES) (cond url 13 15 * ONES) (of_be [ a, b, c, d, e, f, g, h ])
+      ≡ quad url a b c ++ quad url d e f
+chars-of url a b c d e f g h ha hb hc hd he hf hg hh =
+    let x = of_be [ a, b, c, d, e, f, g, h ] in
+    let l = [ f % 64, e % 16 * 4 + f / 64, d % 4 * 16 + e / 16, d / 4
+            , c % 64, b % 16 * 4 + c / 64, a % 4 * 16 + b / 16, a / 4 ] in
+    let below : Below 64 l = (omega, (omega, (omega, (omega, (omega, (omega, (omega, (omega, tt)))))))) in
+    let s : spread x ≡ lanes 8 (λ t. t) l = spread-bytes a b c d e f x ha hb hc hd he hf omega in
+    let t : symbols url ONES (2 ^ 64) (spread x) ≡ lanes 8 (sym url) l =
+          symbols-lanes url l (below, refl, refl) (spread x) s
+            ∙ lanes-ext 8 64 (symbols url 1 (2 ^ 8)) (sym url) (sym-of url) l below in
+    let small : (v : ℕ) → v < 64 → sym url v < 256 = λ v q. let r : sym url v < 128 = sym-ascii url v q in omega in
+    ap (big_endian 8) (symbols-with url (spread x) ∙ t)
+      ∙ be-lanes _ _ _ _ _ _ _ _
+          (small (a / 4) omega) (small (a % 4 * 16 + b / 16) omega) (small (b % 16 * 4 + c / 64) omega) (small (c % 64) omega)
+          (small (d / 4) omega) (small (d % 4 * 16 + e / 16) omega) (small (e % 16 * 4 + f / 64) omega) (small (f % 64) omega)
+
+-- Encoding three bytes at a time may stop after any of them.
+pub encode-append : (url pad : Bool) (xs ys : List ℕ) → length xs % 3 ≡ 0
+    → encode url pad (xs ++ ys) ≡ encode url false xs ++ encode url pad ys
+encode-append url pad [] ys h = refl
+encode-append url pad (a ∷ []) ys h = absurd omega
+encode-append url pad (a ∷ (b ∷ [])) ys h = absurd omega
+encode-append url pad (a ∷ (b ∷ (c ∷ r))) ys h =
+    ap (λ t. quad url a b c ++ t) (encode-append url pad r ys omega)
+      ∙ flip (append_assoc (quad url a b c) (encode url false r) (encode url pad ys))
+
+-- ---- Decoding
+
+pub values-with : (url : Bool) (x : ℕ) → values_raw (ends url) x ≡ values url ONES (2 ^ 64) x
+unfolding values values_raw
+values-with true x = refl
+values-with false x = refl
+
+pub wrongs-with : (url : Bool) (x : ℕ) → wrongs_raw (ends url) x ≡ wrongs url ONES (2 ^ 64) x
+unfolding wrongs wrongs_raw
+wrongs-with true x = refl
+wrongs-with false x = refl
+
+le-lanes : (a b c d e f : ℕ) → a < 256 → b < 256 → c < 256 → d < 256 → e < 256 → f < 256
+    → little_endian 6 (lanes 8 (λ t. t) [ a, b, c, d, e, f ]) ≡ [ a, b, c, d, e, f ]
+le-lanes a b c d e f ha hb hc hd he hf =
+    let x = lanes 8 (λ t. t) [ a, b, c, d, e, f ] in
+    let p0 : x % 256 ≡ a = omega in
+    let p1 : x / 256 % 256 ≡ b = omega in
+    let p2 : x / 256 / 256 % 256 ≡ c = omega in
+    let p3 : x / 256 / 256 / 256 % 256 ≡ d = omega in
+    let p4 : x / 256 / 256 / 256 / 256 % 256 ≡ e = omega in
+    let p5 : x / 256 / 256 / 256 / 256 / 256 % 256 ≡ f = omega in
+    λ i. [ p0 i, p1 i, p2 i, p3 i, p4 i, p5 i ]
+
+-- The value of a character whose mark is 0.
+right-val : (url : Bool) (c : ℕ) → c < 256 → wrongs url 1 (2 ^ 8) c ≡ 0
+    → (values url 1 (2 ^ 8) c < 64) × (val url c ≡ Some (values url 1 (2 ^ 8) c))
+right-val url c h z = elim (val-of url c h) [
+    inl (_, v) ↦ ((sym-val url c _ v).0, v)
+  | inr (w, _) ↦ absurd (w z)
+  ]
+
+abbrev pub bytes_at : (url : Bool) → ℕ → List ℕ
+bytes_at url x = little_endian 6 (close_gaps (values_raw (ends url) x))
+
+-- The bytes of eight characters without a mark.
+pub bytes-of : (url : Bool) (a b c d e f g h : ℕ)
+    → a < 256 → b < 256 → c < 256 → d < 256 → e < 256 → f < 256 → g < 256 → h < 256
+    → wrongs_raw (ends url) (of_le [ a, b, c, d, e, f, g, h ]) ≡ 0
+    → body url [ a, b, c, d, e, f, g, h ] ≡ Some (bytes_at url (of_le [ a, b, c, d, e, f, g, h ]))
+bytes-of url a b c d e f g h ha hb hc hd he hf hg hh z =
+    let l = [ a, b, c, d, e, f, g, h ] in
+    let x = of_le l in
+    let e8 : Eight 256 l = ((ha, (hb, (hc, (hd, (he, (hf, (hg, (hh, tt)))))))), refl, refl) in
+    let w = wrongs url 1 (2 ^ 8) in
+    let v = values url 1 (2 ^ 8) in
+    let zero-all : lanes 8 w l ≡ 0 = flip (wrongs-lanes url l e8 x refl) ∙ (flip (wrongs-with url x) ∙ z) in
+    let ra = right-val url a ha omega in
+    let rb = right-val url b hb omega in
+    let rc = right-val url c hc omega in
+    let rd = right-val url d hd omega in
+    let re = right-val url e he omega in
+    let rf = right-val url f hf omega in
+    let rg = right-val url g hg omega in
+    let rh = right-val url h hh omega in
+    let gaps = close-values (v a) (v b) (v c) (v d) (v e) (v f) (v g) (v h) (values_raw (ends url) x)
+          ra.0 rb.0 rc.0 rd.0 re.0 rf.0 rg.0 rh.0 (values-with url x ∙ values-lanes url l e8 x refl) in
+    let out = ap (little_endian 6) gaps ∙ le-lanes _ _ _ _ _ _ omega omega omega omega omega omega in
+    rw (ra.1, rb.1, rc.1, rd.1, re.1, rf.1, rg.1, rh.1) (ap Some (flip out))
+
+join-append : (a : List ℕ) (p q : Option (List ℕ)) (b c : List ℕ) → p ≡ Some b → q ≡ Some c
+    → join (Some a) (join p q) ≡ Some ((a ++ b) ++ c)
+join-append a p q b c e f = rw (e, f) (ap Some (flip (append_assoc a b c)))
+
+join-inv : (p q : Option (List ℕ)) (x : List ℕ) → join p q ≡ Some x
+    → (a : List ℕ) × (b : List ℕ) × (p ≡ Some a) × (q ≡ Some b) × (x ≡ a ++ b)
+join-inv None q x h = absurd (cc h)
+join-inv (Some a) None x h = absurd (cc h)
+join-inv (Some a) (Some b) x h = (a, b, refl, refl, cc h)
+
+none-not : {A : Type 0} (x : List ℕ) → Path (Option (List ℕ)) None (Some x) → A
+none-not x h = absurd (cc h)
+
+pub body-append : (url : Bool) (xs ys a b : List ℕ) → body url xs ≡ Some a → body url ys ≡ Some b
+    → body url (xs ++ ys) ≡ Some (a ++ b)
+body-append url [] ys a b p q = q ∙ ap (λ t. Some (t ++ b)) (let e : [] ≡ a = cc p in e)
+body-append url (_ ∷ []) ys a b p q = none-not a p
+body-append url (_ ∷ (_ ∷ [])) ys a b p q = none-not a p
+body-append url (_ ∷ (_ ∷ (_ ∷ []))) ys a b p q = none-not a p
+body-append url (c0 ∷ (c1 ∷ (c2 ∷ (c3 ∷ r)))) ys a b p q =
+    let g = three (val url c0) (val url c1) (val url c2) (val url c3) in
+    let i = join-inv g (body url r) a p in
+    let ih = body-append url r ys i.1 b i.3 q in
+    (λ k. join (i.2 k) (ih k)) ∙ ap Some (flip (append_assoc i.0 i.1 b) ∙ ap (λ t. t ++ b) (flip i.4))
+
+-- A group of four symbols.
+three-group4 : (url : Bool) (n c0 c1 c2 c3 : ℕ) (x : List ℕ) (o0 o1 o2 o3 : Option ℕ)
+    → three o0 o1 o2 o3 ≡ Some x
+    → (given o0 n c0 λ v0. given o1 (n + 1) c1 λ v1. given o2 (n + 2) c2 λ v2. given o3 (n + 3) c3 λ v3.
+        Ok [ v0 * 4 + v1 / 16, v1 % 16 * 16 + v2 / 4, v2 % 4 * 64 + v3 ]) ≡ Ok x
+three-group4 url n c0 c1 c2 c3 x (Some v0) (Some v1) (Some v2) (Some v3) h = cc h
+three-group4 url n c0 c1 c2 c3 x (Some v0) (Some v1) (Some v2) None h = none-not x h
+three-group4 url n c0 c1 c2 c3 x (Some v0) (Some v1) None o3 h = none-not x h
+three-group4 url n c0 c1 c2 c3 x (Some v0) None o2 o3 h = none-not x h
+three-group4 url n c0 c1 c2 c3 x None o1 o2 o3 h = none-not x h
+
+pub and_then-assoc : (a : List ℕ) (p q : Answer) → and_then (Ok a) (and_then p q) ≡ and_then (and_then (Ok a) p) q
+and_then-assoc a (Err e) q = refl
+and_then-assoc a (Ok b) (Err e) = refl
+and_then-assoc a (Ok b) (Ok c) = ap Ok (flip (append_assoc a b c))
+
+pub nothing-first : (p : Answer) → and_then (Ok []) p ≡ p
+nothing-first (Ok x) = refl
+nothing-first (Err e) = refl
+
+-- Full groups of symbols before more text.
+pub body-first : (url : Bool) (mode : Padding) (n : ℕ) (xs : List ℕ) (d : ℕ) (r a : List ℕ) → body url xs ≡ Some a
+    → decode_from url mode n (xs ++ d ∷ r) ≡ and_then (Ok a) (decode_from url mode (n + length xs) (d ∷ r))
+body-first url mode n [] d r a h =
+    let e : [] ≡ a = cc h in
+    flip (nothing-first _) ∙ (λ i. and_then (Ok (e i)) (decode_from url mode (let z : n ≡ n + 0 = omega in z i) (d ∷ r)))
+body-first url mode n (_ ∷ []) d r a h = none-not a h
+body-first url mode n (_ ∷ (_ ∷ [])) d r a h = none-not a h
+body-first url mode n (_ ∷ (_ ∷ (_ ∷ []))) d r a h = none-not a h
+body-first url mode n (c0 ∷ (c1 ∷ (c2 ∷ (c3 ∷ t)))) d r a h =
+    let i = join-inv (three (val url c0) (val url c1) (val url c2) (val url c3)) (body url t) a h in
+    let g = three-group4 url n c0 c1 c2 c3 i.0 (val url c0) (val url c1) (val url c2) (val url c3) i.2 in
+    let ih = body-first url mode (n + 4) t d r i.1 i.3 in
+    let at : n + 4 + length t ≡ n + length (c0 ∷ (c1 ∷ (c2 ∷ (c3 ∷ t)))) = omega in
+    group-before url mode n c0 c1 c2 c3 t d r
+      ∙ ((λ k. and_then (g k) (ih k))
+      ∙ (and_then-assoc i.0 (Ok i.1) _
+      ∙ (λ k. and_then (Ok (flip i.4 k)) (decode_from url mode (at k) (d ∷ r)))))
+  where
+    group-before : (url : Bool) (mode : Padding) (n c0 c1 c2 c3 : ℕ) (t : List ℕ) (d : ℕ) (r : List ℕ)
+        → decode_from url mode n (c0 ∷ (c1 ∷ (c2 ∷ (c3 ∷ (t ++ d ∷ r)))))
+          ≡ and_then (group4 url n c0 c1 c2 c3) (decode_from url mode (n + 4) (t ++ d ∷ r))
+    group-before url mode n c0 c1 c2 c3 [] d r = refl
+    group-before url mode n c0 c1 c2 c3 (x ∷ t) d r = refl
+
+-- ---- Lists of eight
+
+pub listed8 : (l : List ℕ) (a b c d e f g h : ℕ) → length l ≡ 8
+    → get_elem? l 0 ≡ Some a → get_elem? l 1 ≡ Some b → get_elem? l 2 ≡ Some c → get_elem? l 3 ≡ Some d
+    → get_elem? l 4 ≡ Some e → get_elem? l 5 ≡ Some f → get_elem? l 6 ≡ Some g → get_elem? l 7 ≡ Some h
+    → [ a, b, c, d, e, f, g, h ] ≡ l
+listed8 l a b c d e f g h n p0 p1 p2 p3 p4 p5 p6 p7 =
+    flip (drop_next l 0 p0 ∙ ap (λ t. a ∷ t) (drop_next l 1 p1 ∙ ap (λ t. b ∷ t) (drop_next l 2 p2
+      ∙ ap (λ t. c ∷ t) (drop_next l 3 p3 ∙ ap (λ t. d ∷ t) (drop_next l 4 p4 ∙ ap (λ t. e ∷ t) (drop_next l 5 p5
+      ∙ ap (λ t. f ∷ t) (drop_next l 6 p6 ∙ ap (λ t. g ∷ t) (drop_next l 7 p7
+      ∙ ap (λ t. h ∷ t) (drop_of_length-le l {i = 8} omega)))))))))

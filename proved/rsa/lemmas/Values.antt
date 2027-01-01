@@ -1,0 +1,72 @@
+-- Facts about the numbers that limbs stand for.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.List use get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-set, replicate, set
+from native.Nat use mul-le-mul_right, pow-suc
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use none-ne-some, some, some-injective
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+from Rattle.crypto_rsa.specs.Limbs use low, value, word
+
+-- Every limb is below 2^64, as the facts of a `[u64]` say it.
+abbrev pub Words : List ℕ → Type 0
+Words xs = (i x : ℕ) → get_elem? xs i ≡ some x → x < word
+
+pub at : (xs : List ℕ) (i : ℕ) {x : ℕ} → get_elem? xs i ≡ some x → get_or xs i 0 ≡ x
+at [] i {x} e = absurd (none-ne-some x e)
+at (y ∷ xs) zero {x} e = some-injective y x e
+at (y ∷ xs) (suc i) e = at xs i e
+
+pub found : (xs : List ℕ) (i : ℕ) → i < length xs → get_elem? xs i ≡ some (get_or xs i 0)
+found [] i h = absurd omega
+found (y ∷ xs) zero h = refl
+found (y ∷ xs) (suc i) h = found xs i omega
+
+pub word-of : (xs : List ℕ) → Words xs → (i : ℕ) → i < length xs → get_or xs i 0 < word
+word-of xs w i h = w i (get_or xs i 0) (found xs i h)
+
+low-cons : (x : ℕ) (xs : List ℕ) (i : ℕ) → low (suc i) (x ∷ xs) ≡ x + word * low i xs
+low-cons x xs zero = omega
+low-cons x xs (suc i) = omega (low-cons x xs i, pow-suc word i)
+
+pub value-low : (xs : List ℕ) → value xs ≡ low (length xs) xs
+value-low [] = refl
+value-low (x ∷ xs) = ap (λ v. x + word * v) (value-low xs) ∙ sym (low-cons x xs (length xs))
+
+pub low-set : (i : ℕ) (xs : List ℕ) (k v : ℕ) → i ≤ k → low i (set xs k v) ≡ low i xs
+low-set zero xs k v h = refl
+low-set (suc i) xs k v h =
+    ap₂ (λ a b. a + b * word ^ i) (low-set i xs k v omega) (get_or-set-ne xs k i v 0 omega)
+
+-- One more limb, written at the end of what is known.
+pub low-written : (i : ℕ) (xs : List ℕ) (v : ℕ) → i < length xs → low (suc i) (set xs i v) ≡ low i xs + v * word ^ i
+low-written i xs v h =
+    ap₂ (λ a b. a + b * word ^ i) (low-set i xs i v omega) (get_or-set_same xs i v 0 h)
+
+pub low-bound : (i : ℕ) (xs : List ℕ) → Words xs → i ≤ length xs → low i xs < word ^ i
+low-bound zero xs w h = omega
+low-bound (suc i) xs w h =
+    let b = low-bound i xs w omega in
+    let x : get_or xs i 0 + 1 ≤ word = omega (word-of xs w i h) in
+    omega (b, mul-le-mul_right (word ^ i) x, pow-suc word i)
+
+pub value-bound : (xs : List ℕ) → Words xs → value xs < word ^ length xs
+value-bound xs w = omega (value-low xs, low-bound (length xs) xs w omega)
+
+pub value-snoc : (xs : List ℕ) (v : ℕ) → value (xs ++ [ v ]) ≡ value xs + v * word ^ length xs
+value-snoc [] v = omega
+value-snoc (x ∷ xs) v = omega (value-snoc xs v, pow-suc word (length xs))
+
+pub value-zeros : (k : ℕ) → value (replicate k 0) ≡ 0
+unfolding replicate
+value-zeros zero = refl
+value-zeros (suc k) = omega (value-zeros k)
+
+-- The lowest limb is the number modulo 2^64, and so says if it is odd.
+pub value-first : (xs : List ℕ) → (t : ℕ) × (value xs ≡ get_or xs 0 0 + word * t)
+value-first [] = (0, refl)
+value-first (x ∷ xs) = (value xs, refl)
+
+pub value-odd : (xs : List ℕ) → value xs % 2 ≡ get_or xs 0 0 % 2
+value-odd xs = let (t, e) = value-first xs in omega e

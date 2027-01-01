@@ -1,0 +1,478 @@
+-- `decode` gives `Ok x` exactly for the encodings of x that the mode accepts, so it undoes `encode`
+-- and refuses every other text.
+--
+-- `val-sym`, `sym-val`, `sym-not-pad` and the plan of the proof are from
+-- github.com/mikekelly/rattle-jose at commit 79e35df, b64/lemmas/Exact.antt (MIT License,
+-- Copyright (c) 2026 Mike Kelly, see NOTICE).
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, replicate
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, ◌∙◌
+from std.Path use sym as flip
+from Rattle.crypto_base64.types use
+    DecodeError, Indifferent, InvalidByte, InvalidLastSymbol, InvalidLength, InvalidPadding, Padding,
+    RequireCanonical, RequireNone
+from Rattle.crypto_base64.specs.Rfc4648 use
+    Answer, Ascii, Bytes, PAD, accepts, and_then, decode, decode_from, encode, end2, end3, given, group,
+    group4, is_encoding, last1, last2, last3, last4, one, padded, pads, quad, stray, sym, two, unless, val
+
+-- ---- The alphabets
+
+pub val-sym : (u : Bool) (v : ℕ) → v < 64 → val u (sym u v) ≡ Some v
+val-sym true v h = grind
+val-sym false v h = grind
+
+pub sym-val : (u : Bool) (c v : ℕ) → val u c ≡ Some v → (v < 64) × (sym u v ≡ c)
+sym-val true c v h = grind
+sym-val false c v h = grind
+
+-- `=` is in neither alphabet.
+pub sym-not-pad : (u : Bool) (v : ℕ) → v < 64 → eqb (sym u v) PAD ≡ false
+sym-not-pad true v h = grind
+sym-not-pad false v h = grind
+
+pub sym-ascii : (u : Bool) (v : ℕ) → v < 64 → sym u v < 128
+sym-ascii true v h = grind
+sym-ascii false v h = grind
+
+-- ---- Octets
+
+pub bytes-nil : Bytes []
+bytes-nil i b h = absurd (let e : Path (Option ℕ) None (Some b) = h in cc e)
+
+pub bytes-cons : (a : ℕ) (x : List ℕ) → a < 256 → Bytes x → Bytes (a ∷ x)
+bytes-cons a x h hs zero b e = subst (λ t. t < 2 ^ 8) (let q : Some a ≡ Some b = e in cc q) h
+bytes-cons a x h hs (suc i) b e = hs i b e
+
+bytes-tail : (a : ℕ) (x : List ℕ) → Bytes (a ∷ x) → Bytes x
+bytes-tail a x h i b e = h (suc i) b e
+
+-- ---- Taking answers apart
+
+err-not-ok : {A : Type 0} (e : DecodeError) (x : List ℕ) → Path Answer (Err e) (Ok x) → A
+err-not-ok e x h = absurd (cc h)
+
+given-inv : (o : Option ℕ) (n c : ℕ) (next : ℕ → Answer) (x : List ℕ) → given o n c next ≡ Ok x
+    → (v : ℕ) × (o ≡ Some v) × (next v ≡ Ok x)
+given-inv None n c next x h = err-not-ok _ x h
+given-inv (Some v) n c next x h = (v, refl, h)
+
+and_then-inv : (p q : Answer) (x : List ℕ) → and_then p q ≡ Ok x
+    → (a : List ℕ) × (b : List ℕ) × (p ≡ Ok a) × (q ≡ Ok b) × (x ≡ a ++ b)
+and_then-inv (Err e) q x h = err-not-ok e x h
+and_then-inv (Ok a) (Err e) x h = err-not-ok e x h
+and_then-inv (Ok a) (Ok b) x h = (a, b, refl, refl, cc h)
+
+test-inv : (t : Bool) (p : Answer) (e : DecodeError) (x : List ℕ) → cond t p (Err e) ≡ Ok x → (t ≡ true) × (p ≡ Ok x)
+test-inv true p e x h = (refl, h)
+test-inv false p e x h = err-not-ok e x h
+
+eqb-true : (a b : ℕ) → eqb a b ≡ true → a ≡ b
+eqb-true a b h = grind
+
+ok-same : (a b : List ℕ) → Path Answer (Ok a) (Ok b) → b ≡ a
+ok-same a b h = cc h
+
+end2-inv : (mode : Padding) (n c1 v0 v1 there : ℕ) (x : List ℕ) → end2 mode n c1 v0 v1 there ≡ Ok x
+    → (padded mode 2 there ≡ true) × (v1 % 16 ≡ 0) × (x ≡ [ v0 * 4 + v1 / 16 ])
+end2-inv mode n c1 v0 v1 there x h =
+    let a = test-inv (padded mode 2 there) _ InvalidPadding x h in
+    let b = test-inv (eqb (v1 % 16) 0) _ (InvalidLastSymbol (n + 1) c1 v1) x a.1 in
+    (a.0, eqb-true _ _ b.0, ok-same _ _ b.1)
+
+end3-inv : (mode : Padding) (n c2 v0 v1 v2 there : ℕ) (x : List ℕ) → end3 mode n c2 v0 v1 v2 there ≡ Ok x
+    → (padded mode 3 there ≡ true) × (v2 % 4 ≡ 0) × (x ≡ [ v0 * 4 + v1 / 16, v1 % 16 * 16 + v2 / 4 ])
+end3-inv mode n c2 v0 v1 v2 there x h =
+    let a = test-inv (padded mode 3 there) _ InvalidPadding x h in
+    let b = test-inv (eqb (v2 % 4) 0) _ (InvalidLastSymbol (n + 2) c2 v2) x a.1 in
+    (a.0, eqb-true _ _ b.0, ok-same _ _ b.1)
+
+-- ---- Padding
+
+accepts-padded : (mode : Padding) (count there : ℕ) → count + there ≤ 4 → padded mode count there ≡ true
+    → accepts mode there (4 - count)
+accepts-padded Indifferent count there h p = omega
+accepts-padded RequireCanonical count there h p = let e : count + there ≡ 4 = eqb-true _ _ p in omega
+accepts-padded RequireNone count there h p = eqb-true _ _ p
+
+padded-accepts : (mode : Padding) (count there : ℕ) → count ≤ 4 → accepts mode there (4 - count)
+    → padded mode count there ≡ true
+padded-accepts Indifferent count there h p = refl
+padded-accepts RequireCanonical count there h p = let e : there ≡ 4 - count = p in grind
+padded-accepts RequireNone count there h p = let e : there ≡ 0 = p in grind
+
+accepts-most : (mode : Padding) (there whole : ℕ) → accepts mode there whole → there ≤ whole
+accepts-most Indifferent there whole h = h
+accepts-most RequireCanonical there whole h = let e : there ≡ whole = h in omega
+accepts-most RequireNone there whole h = let e : there ≡ 0 = h in omega
+
+accepts-none : (mode : Padding) → accepts mode 0 0
+accepts-none Indifferent = omega
+accepts-none RequireCanonical = refl
+accepts-none RequireNone = refl
+
+-- ---- What is decoded is encoded so
+
+-- Two symbols whose last 4 bits are zero encode one byte.
+one-of : (url : Bool) (c0 c1 v0 v1 : ℕ) → val url c0 ≡ Some v0 → val url c1 ≡ Some v1 → v1 % 16 ≡ 0
+    → (v0 * 4 + v1 / 16 < 256) × ([ c0, c1 ] ≡ one url (v0 * 4 + v1 / 16))
+one-of url c0 c1 v0 v1 e0 e1 z =
+    let s0 = sym-val url c0 v0 e0 in
+    let s1 = sym-val url c1 v1 e1 in
+    let b0 : v0 < 64 = s0.0 in
+    let b1 : v1 < 64 = s1.0 in
+    let m0 : (v0 * 4 + v1 / 16) / 4 ≡ v0 = omega in
+    let m1 : (v0 * 4 + v1 / 16) % 4 * 16 ≡ v1 = omega in
+    (omega, flip (rw (m0, m1, s0.1, s1.1) refl))
+
+two-of : (url : Bool) (c0 c1 c2 v0 v1 v2 : ℕ) → val url c0 ≡ Some v0 → val url c1 ≡ Some v1 → val url c2 ≡ Some v2
+    → v2 % 4 ≡ 0
+    → (v0 * 4 + v1 / 16 < 256) × (v1 % 16 * 16 + v2 / 4 < 256)
+      × ([ c0, c1, c2 ] ≡ two url (v0 * 4 + v1 / 16) (v1 % 16 * 16 + v2 / 4))
+two-of url c0 c1 c2 v0 v1 v2 e0 e1 e2 z =
+    let s0 = sym-val url c0 v0 e0 in
+    let s1 = sym-val url c1 v1 e1 in
+    let s2 = sym-val url c2 v2 e2 in
+    let b0 : v0 < 64 = s0.0 in
+    let b1 : v1 < 64 = s1.0 in
+    let b2 : v2 < 64 = s2.0 in
+    let m0 : (v0 * 4 + v1 / 16) / 4 ≡ v0 = omega in
+    let m1 : (v0 * 4 + v1 / 16) % 4 * 16 + (v1 % 16 * 16 + v2 / 4) / 16 ≡ v1 = omega in
+    let m2 : (v1 % 16 * 16 + v2 / 4) % 16 * 4 ≡ v2 = omega in
+    (omega, omega, flip (rw (m0, m1, m2, s0.1, s1.1, s2.1) refl))
+
+quad-of : (url : Bool) (c0 c1 c2 c3 v0 v1 v2 v3 : ℕ)
+    → val url c0 ≡ Some v0 → val url c1 ≡ Some v1 → val url c2 ≡ Some v2 → val url c3 ≡ Some v3
+    → (v0 * 4 + v1 / 16 < 256) × (v1 % 16 * 16 + v2 / 4 < 256) × (v2 % 4 * 64 + v3 < 256)
+      × ([ c0, c1, c2, c3 ] ≡ quad url (v0 * 4 + v1 / 16) (v1 % 16 * 16 + v2 / 4) (v2 % 4 * 64 + v3))
+quad-of url c0 c1 c2 c3 v0 v1 v2 v3 e0 e1 e2 e3 =
+    let s0 = sym-val url c0 v0 e0 in
+    let s1 = sym-val url c1 v1 e1 in
+    let s2 = sym-val url c2 v2 e2 in
+    let s3 = sym-val url c3 v3 e3 in
+    let b0 : v0 < 64 = s0.0 in
+    let b1 : v1 < 64 = s1.0 in
+    let b2 : v2 < 64 = s2.0 in
+    let b3 : v3 < 64 = s3.0 in
+    let m0 : (v0 * 4 + v1 / 16) / 4 ≡ v0 = omega in
+    let m1 : (v0 * 4 + v1 / 16) % 4 * 16 + (v1 % 16 * 16 + v2 / 4) / 16 ≡ v1 = omega in
+    let m2 : (v1 % 16 * 16 + v2 / 4) % 16 * 4 + (v2 % 4 * 64 + v3) / 64 ≡ v2 = omega in
+    let m3 : (v2 % 4 * 64 + v3) % 64 ≡ v3 = omega in
+    (omega, omega, omega, flip (rw (m0, m1, m2, m3, s0.1, s1.1, s2.1, s3.1) refl))
+
+-- An end of two symbols and `there` padding characters.
+from-end2 : (url : Bool) (mode : Padding) (n c0 c1 v0 v1 there : ℕ) (x : List ℕ)
+    → there ≤ 2 → val url c0 ≡ Some v0 → val url c1 ≡ Some v1 → end2 mode n c1 v0 v1 there ≡ Ok x
+    → is_encoding url mode x ([ c0, c1 ] ++ replicate there PAD)
+from-end2 url mode n c0 c1 v0 v1 there x h e0 e1 r =
+    let i = end2-inv mode n c1 v0 v1 there x r in
+    let o = one-of url c0 c1 v0 v1 e0 e1 i.1 in
+    subst (λ y. is_encoding url mode y ([ c0, c1 ] ++ replicate there PAD)) (flip i.2)
+      (bytes-cons (v0 * 4 + v1 / 16) [] o.0 bytes-nil, (there, accepts-padded mode 2 there omega i.0, ap (λ t. t ++ replicate there PAD) o.1))
+
+from-end3 : (url : Bool) (mode : Padding) (n c0 c1 c2 v0 v1 v2 there : ℕ) (x : List ℕ)
+    → there ≤ 1 → val url c0 ≡ Some v0 → val url c1 ≡ Some v1 → val url c2 ≡ Some v2
+    → end3 mode n c2 v0 v1 v2 there ≡ Ok x
+    → is_encoding url mode x ([ c0, c1, c2 ] ++ replicate there PAD)
+from-end3 url mode n c0 c1 c2 v0 v1 v2 there x h e0 e1 e2 r =
+    let i = end3-inv mode n c2 v0 v1 v2 there x r in
+    let o = two-of url c0 c1 c2 v0 v1 v2 e0 e1 e2 i.1 in
+    subst (λ y. is_encoding url mode y ([ c0, c1, c2 ] ++ replicate there PAD)) (flip i.2)
+      (bytes-cons (v0 * 4 + v1 / 16) [ v1 % 16 * 16 + v2 / 4 ] o.0 (bytes-cons (v1 % 16 * 16 + v2 / 4) [] o.1 bytes-nil)
+      , (there, accepts-padded mode 3 there omega i.0, ap (λ t. t ++ replicate there PAD) o.2))
+
+-- A full group and what follows it.
+from-more : (url : Bool) (mode : Padding) (c0 c1 c2 c3 v0 v1 v2 v3 : ℕ) (x rest : List ℕ)
+    → val url c0 ≡ Some v0 → val url c1 ≡ Some v1 → val url c2 ≡ Some v2 → val url c3 ≡ Some v3
+    → is_encoding url mode x rest
+    → is_encoding url mode ([ v0 * 4 + v1 / 16, v1 % 16 * 16 + v2 / 4, v2 % 4 * 64 + v3 ] ++ x)
+        (c0 ∷ (c1 ∷ (c2 ∷ (c3 ∷ rest))))
+from-more url mode c0 c1 c2 c3 v0 v1 v2 v3 x rest e0 e1 e2 e3 (b, (k, a, s)) =
+    let o = quad-of url c0 c1 c2 c3 v0 v1 v2 v3 e0 e1 e2 e3 in
+    let b0 = v0 * 4 + v1 / 16 in
+    let b1 = v1 % 16 * 16 + v2 / 4 in
+    let b2 = v2 % 4 * 64 + v3 in
+    ( bytes-cons b0 (b1 ∷ (b2 ∷ x)) o.0 (bytes-cons b1 (b2 ∷ x) o.1 (bytes-cons b2 x o.2 b))
+    , (k, a, ap (λ t. t ++ rest) o.3 ∙ ap (λ t. quad url b0 b1 b2 ++ t) s) )
+
+last4-inv : (url : Bool) (mode : Padding) (n c0 c1 c2 c3 v0 v1 : ℕ) (x : List ℕ) (p2 p3 : Bool)
+    → eqb c2 PAD ≡ p2 → eqb c3 PAD ≡ p3 → val url c0 ≡ Some v0 → val url c1 ≡ Some v1
+    → cond p2
+        (cond p3 (end2 mode n c1 v0 v1 2) (Err (InvalidByte (n + 2) PAD)))
+        (given (val url c2) (n + 2) c2 λ v2.
+         cond p3 (end3 mode n c2 v0 v1 v2 1)
+           (given (val url c3) (n + 3) c3 λ v3.
+            Ok [ v0 * 4 + v1 / 16, v1 % 16 * 16 + v2 / 4, v2 % 4 * 64 + v3 ])) ≡ Ok x
+    → is_encoding url mode x (c0 ∷ (c1 ∷ (c2 ∷ (c3 ∷ []))))
+unfolding replicate
+last4-inv url mode n c0 c1 c2 c3 v0 v1 x true true q2 q3 e0 e1 h =
+    subst (λ t. is_encoding url mode x (c0 ∷ (c1 ∷ (t ∷ (c3 ∷ []))))) (flip (eqb-true c2 PAD q2))
+      (subst (λ t. is_encoding url mode x (c0 ∷ (c1 ∷ (PAD ∷ (t ∷ []))))) (flip (eqb-true c3 PAD q3))
+        (from-end2 url mode n c0 c1 v0 v1 2 x omega e0 e1 h))
+last4-inv url mode n c0 c1 c2 c3 v0 v1 x true false q2 q3 e0 e1 h = err-not-ok _ x h
+last4-inv url mode n c0 c1 c2 c3 v0 v1 x false true q2 q3 e0 e1 h =
+    let g = given-inv (val url c2) (n + 2) c2 (λ v2. end3 mode n c2 v0 v1 v2 1) x h in
+    subst (λ t. is_encoding url mode x (c0 ∷ (c1 ∷ (c2 ∷ (t ∷ []))))) (flip (eqb-true c3 PAD q3))
+      (from-end3 url mode n c0 c1 c2 v0 v1 g.0 1 x omega e0 e1 g.1 g.2)
+last4-inv url mode n c0 c1 c2 c3 v0 v1 x false false q2 q3 e0 e1 h =
+    let g = given-inv (val url c2) (n + 2) c2 (λ v2. given (val url c3) (n + 3) c3 λ v3.
+              Ok [ v0 * 4 + v1 / 16, v1 % 16 * 16 + v2 / 4, v2 % 4 * 64 + v3 ]) x h in
+    let f = given-inv (val url c3) (n + 3) c3 (λ v3.
+              Ok [ v0 * 4 + v1 / 16, v1 % 16 * 16 + g.0 / 4, g.0 % 4 * 64 + v3 ]) x g.2 in
+    subst (λ y. is_encoding url mode y (c0 ∷ (c1 ∷ (c2 ∷ (c3 ∷ []))))) (flip (ok-same _ _ f.2))
+      (from-more url mode c0 c1 c2 c3 v0 v1 g.0 f.0 [] [] e0 e1 g.1 f.1
+        (bytes-nil, (0, accepts-none mode, refl)))
+
+last3-inv : (url : Bool) (mode : Padding) (n c0 c1 c2 v0 v1 : ℕ) (x : List ℕ) (p2 : Bool)
+    → eqb c2 PAD ≡ p2 → val url c0 ≡ Some v0 → val url c1 ≡ Some v1
+    → cond p2 (end2 mode n c1 v0 v1 1) (given (val url c2) (n + 2) c2 λ v2. end3 mode n c2 v0 v1 v2 0) ≡ Ok x
+    → is_encoding url mode x (c0 ∷ (c1 ∷ (c2 ∷ [])))
+unfolding replicate
+last3-inv url mode n c0 c1 c2 v0 v1 x true q2 e0 e1 h =
+    subst (λ t. is_encoding url mode x (c0 ∷ (c1 ∷ (t ∷ [])))) (flip (eqb-true c2 PAD q2))
+      (from-end2 url mode n c0 c1 v0 v1 1 x omega e0 e1 h)
+last3-inv url mode n c0 c1 c2 v0 v1 x false q2 e0 e1 h =
+    let g = given-inv (val url c2) (n + 2) c2 (λ v2. end3 mode n c2 v0 v1 v2 0) x h in
+    from-end3 url mode n c0 c1 c2 v0 v1 g.0 0 x omega e0 e1 g.1 g.2
+
+group4-inv : (url : Bool) (n c0 c1 c2 c3 : ℕ) (x : List ℕ) → group4 url n c0 c1 c2 c3 ≡ Ok x
+    → (v0 : ℕ) × (v1 : ℕ) × (v2 : ℕ) × (v3 : ℕ)
+      × (val url c0 ≡ Some v0) × (val url c1 ≡ Some v1) × (val url c2 ≡ Some v2) × (val url c3 ≡ Some v3)
+      × (x ≡ [ v0 * 4 + v1 / 16, v1 % 16 * 16 + v2 / 4, v2 % 4 * 64 + v3 ])
+group4-inv url n c0 c1 c2 c3 x h =
+    let g0 = given-inv (val url c0) n c0 _ x h in
+    let g1 = given-inv (val url c1) (n + 1) c1 _ x g0.2 in
+    let g2 = given-inv (val url c2) (n + 2) c2 _ x g1.2 in
+    let g3 = given-inv (val url c3) (n + 3) c3 _ x g2.2 in
+    (g0.0, g1.0, g2.0, g3.0, g0.1, g1.1, g2.1, g3.1, ok-same _ _ g3.2)
+
+group-inv : (url : Bool) (mode : Padding) (n c0 c1 c2 c3 : ℕ) (rest : List ℕ) (after : Answer) (x : List ℕ)
+    → group url mode n c0 c1 c2 c3 rest after ≡ Ok x
+    → ((y : List ℕ) → after ≡ Ok y → is_encoding url mode y rest)
+    → is_encoding url mode x (c0 ∷ (c1 ∷ (c2 ∷ (c3 ∷ rest))))
+group-inv url mode n c0 c1 c2 c3 [] after x h ih =
+    let g0 = given-inv (val url c0) n c0 _ x h in
+    let g1 = given-inv (val url c1) (n + 1) c1 _ x g0.2 in
+    last4-inv url mode n c0 c1 c2 c3 g0.0 g1.0 x (eqb c2 PAD) (eqb c3 PAD) refl refl g0.1 g1.1 g1.2
+group-inv url mode n c0 c1 c2 c3 (d ∷ r) after x h ih =
+    let t = and_then-inv (group4 url n c0 c1 c2 c3) after x h in
+    let g = group4-inv url n c0 c1 c2 c3 t.0 t.2 in
+    subst (λ y. is_encoding url mode y (c0 ∷ (c1 ∷ (c2 ∷ (c3 ∷ (d ∷ r)))))) (flip (t.4 ∙ ap (λ z. z ++ t.1) g.8))
+      (from-more url mode c0 c1 c2 c3 g.0 g.1 g.2 g.3 t.1 (d ∷ r) g.4 g.5 g.6 g.7 (ih t.1 t.3))
+
+decoded-from : (url : Bool) (mode : Padding) (n : ℕ) (s x : List ℕ) → decode_from url mode n s ≡ Ok x
+    → is_encoding url mode x s
+unfolding replicate
+decoded-from url mode n [] x h =
+    subst (λ y. is_encoding url mode y []) (flip (ok-same [] x h)) (bytes-nil, (0, accepts-none mode, refl))
+decoded-from url mode n (c0 ∷ []) x h =
+    let g = given-inv (val url c0) n c0 (λ _. Err (InvalidLength (n + 1))) x h in err-not-ok _ x g.2
+decoded-from url mode n (c0 ∷ (c1 ∷ [])) x h =
+    let g0 = given-inv (val url c0) n c0 _ x h in
+    let g1 = given-inv (val url c1) (n + 1) c1 _ x g0.2 in
+    from-end2 url mode n c0 c1 g0.0 g1.0 0 x omega g0.1 g1.1 g1.2
+decoded-from url mode n (c0 ∷ (c1 ∷ (c2 ∷ []))) x h =
+    let g0 = given-inv (val url c0) n c0 _ x h in
+    let g1 = given-inv (val url c1) (n + 1) c1 _ x g0.2 in
+    last3-inv url mode n c0 c1 c2 g0.0 g1.0 x (eqb c2 PAD) refl g0.1 g1.1 g1.2
+decoded-from url mode n (c0 ∷ (c1 ∷ (c2 ∷ (c3 ∷ rest)))) x h =
+    group-inv url mode n c0 c1 c2 c3 rest (decode_from url mode (n + 4) rest) x h
+      (λ y e. decoded-from url mode (n + 4) rest y e)
+
+-- ---- What is encoded is decoded so
+
+at-end2 : (mode : Padding) (n c1 a k : ℕ) → a < 256 → accepts mode k 2
+    → end2 mode n c1 (a / 4) (a % 4 * 16) k ≡ Ok [ a ]
+at-end2 mode n c1 a k h acc =
+    let p : padded mode 2 k ≡ true = padded-accepts mode 2 k omega acc in
+    let z : a % 4 * 16 % 16 ≡ 0 = omega in
+    let v : a / 4 * 4 + a % 4 * 16 / 16 ≡ a = omega in
+    rw (p, z, v) refl
+
+at-end3 : (mode : Padding) (n c2 a b k : ℕ) → a < 256 → b < 256 → accepts mode k 1
+    → end3 mode n c2 (a / 4) (a % 4 * 16 + b / 16) (b % 16 * 4) k ≡ Ok [ a, b ]
+at-end3 mode n c2 a b k ha hb acc =
+    let p : padded mode 3 k ≡ true = padded-accepts mode 3 k omega acc in
+    let z : b % 16 * 4 % 4 ≡ 0 = omega in
+    let v : a / 4 * 4 + (a % 4 * 16 + b / 16) / 16 ≡ a = omega in
+    let w : (a % 4 * 16 + b / 16) % 16 * 16 + b % 16 * 4 / 4 ≡ b = omega in
+    rw (p, z, v, w) refl
+
+three-back : (a b c : ℕ) → a < 256 → b < 256 → c < 256
+    → [ a / 4 * 4 + (a % 4 * 16 + b / 16) / 16
+      , (a % 4 * 16 + b / 16) % 16 * 16 + (b % 16 * 4 + c / 64) / 4
+      , (b % 16 * 4 + c / 64) % 4 * 64 + c % 64 ] ≡ [ a, b, c ]
+three-back a b c ha hb hc =
+    let v : a / 4 * 4 + (a % 4 * 16 + b / 16) / 16 ≡ a = omega in
+    let w : (a % 4 * 16 + b / 16) % 16 * 16 + (b % 16 * 4 + c / 64) / 4 ≡ b = omega in
+    let y : (b % 16 * 4 + c / 64) % 4 * 64 + c % 64 ≡ c = omega in
+    λ i. [ v i, w i, y i ]
+
+group4-quad : (url : Bool) (n a b c : ℕ) → a < 256 → b < 256 → c < 256
+    → group4 url n (sym url (a / 4)) (sym url (a % 4 * 16 + b / 16)) (sym url (b % 16 * 4 + c / 64)) (sym url (c % 64))
+      ≡ Ok [ a, b, c ]
+group4-quad url n a b c ha hb hc =
+    rw (val-sym url (a / 4) omega, val-sym url (a % 4 * 16 + b / 16) omega, val-sym url (b % 16 * 4 + c / 64) omega,
+        val-sym url (c % 64) omega) (ap Ok (three-back a b c ha hb hc))
+
+last4-quad : (url : Bool) (mode : Padding) (n a b c : ℕ) → a < 256 → b < 256 → c < 256
+    → last4 url mode n (sym url (a / 4)) (sym url (a % 4 * 16 + b / 16)) (sym url (b % 16 * 4 + c / 64)) (sym url (c % 64))
+      ≡ Ok [ a, b, c ]
+last4-quad url mode n a b c ha hb hc =
+    rw (val-sym url (a / 4) omega, val-sym url (a % 4 * 16 + b / 16) omega,
+        sym-not-pad url (b % 16 * 4 + c / 64) omega, val-sym url (b % 16 * 4 + c / 64) omega,
+        sym-not-pad url (c % 64) omega, val-sym url (c % 64) omega) (ap Ok (three-back a b c ha hb hc))
+
+-- The group before text that starts with d.
+group-more : (url : Bool) (mode : Padding) (n c0 c1 c2 c3 d : ℕ) (r t : List ℕ) (after : Answer) → t ≡ d ∷ r
+    → group url mode n c0 c1 c2 c3 t after ≡ and_then (group4 url n c0 c1 c2 c3) after
+group-more url mode n c0 c1 c2 c3 d r t after e =
+    subst (λ z. group url mode n c0 c1 c2 c3 z after ≡ and_then (group4 url n c0 c1 c2 c3) after) (flip e) refl
+
+-- The encoding of a byte and more starts with a character.
+encode-cons : (url : Bool) (d : ℕ) (r more : List ℕ)
+    → (c : ℕ) × (t : List ℕ) × (encode url false (d ∷ r) ++ more ≡ c ∷ t)
+encode-cons url d [] more = (_, _, refl)
+encode-cons url d (_ ∷ []) more = (_, _, refl)
+encode-cons url d (_ ∷ (_ ∷ _)) more = (_, _, refl)
+
+one-pads : (url : Bool) (mode : Padding) (n a k : ℕ) → a < 256 → accepts mode k 2 → k ≤ 2
+    → decode_from url mode n (one url a ++ replicate k PAD) ≡ Ok [ a ]
+unfolding replicate
+one-pads url mode n a zero h acc le =
+    rw (val-sym url (a / 4) omega, val-sym url (a % 4 * 16) omega) (at-end2 mode n _ a 0 h acc)
+one-pads url mode n a (suc zero) h acc le =
+    rw (val-sym url (a / 4) omega, val-sym url (a % 4 * 16) omega) (at-end2 mode n _ a 1 h acc)
+one-pads url mode n a (suc (suc zero)) h acc le =
+    rw (val-sym url (a / 4) omega, val-sym url (a % 4 * 16) omega) (at-end2 mode n _ a 2 h acc)
+one-pads url mode n a (suc (suc (suc k))) h acc le = absurd omega
+
+two-pads : (url : Bool) (mode : Padding) (n a b k : ℕ) → a < 256 → b < 256 → accepts mode k 1 → k ≤ 1
+    → decode_from url mode n (two url a b ++ replicate k PAD) ≡ Ok [ a, b ]
+unfolding replicate
+two-pads url mode n a b zero ha hb acc le =
+    rw (val-sym url (a / 4) omega, val-sym url (a % 4 * 16 + b / 16) omega,
+        sym-not-pad url (b % 16 * 4) omega, val-sym url (b % 16 * 4) omega) (at-end3 mode n _ a b 0 ha hb acc)
+two-pads url mode n a b (suc zero) ha hb acc le =
+    rw (val-sym url (a / 4) omega, val-sym url (a % 4 * 16 + b / 16) omega,
+        sym-not-pad url (b % 16 * 4) omega, val-sym url (b % 16 * 4) omega) (at-end3 mode n _ a b 1 ha hb acc)
+two-pads url mode n a b (suc (suc k)) ha hb acc le = absurd omega
+
+no-pads : (mode : Padding) (k : ℕ) → accepts mode k 0 → k ≡ 0
+no-pads mode k h = let le = accepts-most mode k 0 h in omega
+
+encoded-to : (url : Bool) (mode : Padding) (n : ℕ) (x : List ℕ) (k : ℕ) → Bytes x → accepts mode k (pads x)
+    → decode_from url mode n (encode url false x ++ replicate k PAD) ≡ Ok x
+unfolding replicate
+encoded-to url mode n [] k b acc =
+    subst (λ j. decode_from url mode n (replicate j PAD) ≡ Ok []) (flip (no-pads mode k acc)) refl
+encoded-to url mode n (a ∷ []) k b acc = one-pads url mode n a k (b 0 a refl) acc (accepts-most mode k 2 acc)
+encoded-to url mode n (a ∷ (a1 ∷ [])) k b acc =
+    two-pads url mode n a a1 k (b 0 a refl) (b 1 a1 refl) acc (accepts-most mode k 1 acc)
+encoded-to url mode n (a ∷ (a1 ∷ (a2 ∷ []))) k b acc =
+    subst (λ j. decode_from url mode n (encode url false (a ∷ (a1 ∷ (a2 ∷ []))) ++ replicate j PAD) ≡ Ok [ a, a1, a2 ])
+      (flip (no-pads mode k acc)) (last4-quad url mode n a a1 a2 (b 0 a refl) (b 1 a1 refl) (b 2 a2 refl))
+encoded-to url mode n (a ∷ (a1 ∷ (a2 ∷ (d ∷ r)))) k b acc =
+    let t = encode url false (d ∷ r) ++ replicate k PAD in
+    let s = encode-cons url d r (replicate k PAD) in
+    let ih = encoded-to url mode (n + 4) (d ∷ r) k (λ i v e. b (suc (suc (suc i))) v e) acc in
+    let g = group4-quad url n a a1 a2 (b 0 a refl) (b 1 a1 refl) (b 2 a2 refl) in
+    group-more url mode n (sym url (a / 4)) (sym url (a % 4 * 16 + a1 / 16)) (sym url (a1 % 16 * 4 + a2 / 64)) (sym url (a2 % 64)) s.0 s.1 t (decode_from url mode (n + 4) t) s.2
+      ∙ (λ i. and_then (g i) (ih i))
+
+-- ---- The whole text
+
+-- A text that decodes has no stray last character.
+group-after : (url : Bool) (mode : Padding) (n c0 c1 c2 c3 : ℕ) (rest : List ℕ) (after : Answer) (x : List ℕ)
+    → group url mode n c0 c1 c2 c3 rest after ≡ Ok x → (rest ≡ []) ⊎ ((y : List ℕ) × (after ≡ Ok y))
+group-after url mode n c0 c1 c2 c3 [] after x h = inl refl
+group-after url mode n c0 c1 c2 c3 (d ∷ r) after x h =
+    let t = and_then-inv (group4 url n c0 c1 c2 c3) after x h in inr (t.1, t.3)
+
+none-stray : (url : Bool) (mode : Padding) (n : ℕ) (s x : List ℕ) → decode_from url mode n s ≡ Ok x → stray url n s ≡ None
+none-stray url mode n [] x h = refl
+none-stray url mode n (c0 ∷ []) x h =
+    let g = given-inv (val url c0) n c0 (λ _. Err (InvalidLength (n + 1))) x h in err-not-ok _ x g.2
+none-stray url mode n (c0 ∷ (c1 ∷ [])) x h = refl
+none-stray url mode n (c0 ∷ (c1 ∷ (c2 ∷ []))) x h = refl
+none-stray url mode n (c0 ∷ (c1 ∷ (c2 ∷ (c3 ∷ rest)))) x h =
+    elim (group-after url mode n c0 c1 c2 c3 rest (decode_from url mode (n + 4) rest) x h) [
+      inl e ↦ ap (stray url (n + 4)) e
+    | inr y ↦ none-stray url mode (n + 4) rest y.0 y.1
+    ]
+
+unless-inv : (o : Option DecodeError) (p : Answer) (x : List ℕ) → unless o p ≡ Ok x → p ≡ Ok x
+unless-inv None p x h = h
+unless-inv (Some e) p x h = err-not-ok e x h
+
+-- `decode` gives x exactly for the encodings of x that the mode accepts.
+pub decode-exact : (url : Bool) (mode : Padding) (s x : List ℕ)
+    → (decode url mode s ≡ Ok x) ↔ is_encoding url mode x s
+decode-exact url mode s x =
+    ( λ h. decoded-from url mode 0 s x (unless-inv (stray url 0 s) _ x h)
+    , λ (b, (k, acc, e)).
+        let d : decode_from url mode 0 s ≡ Ok x =
+              ap (decode_from url mode 0) e ∙ encoded-to url mode 0 x k b acc in
+        ap (λ o. unless o (decode_from url mode 0 s)) (none-stray url mode 0 s x d) ∙ d )
+
+-- With `pad` the encoder writes all of the padding.
+pub encode-pads : (url : Bool) (x : List ℕ) → encode url true x ≡ encode url false x ++ replicate (pads x) PAD
+unfolding replicate
+encode-pads url [] = refl
+encode-pads url (a ∷ []) = refl
+encode-pads url (a ∷ (b ∷ [])) = refl
+encode-pads url (a ∷ (b ∷ (c ∷ rest))) = ap (λ t. quad url a b c ++ t) (encode-pads url rest)
+
+-- Which modes take what the encoder writes with `pad` and without.
+abbrev pub reads : Padding → Bool → Type 0
+reads Indifferent _ = ⊤
+reads RequireCanonical pad = pad ≡ true
+reads RequireNone pad = pad ≡ false
+
+whole-accepted : (mode : Padding) (k : ℕ) → reads mode true → accepts mode k k
+whole-accepted Indifferent k h = omega
+whole-accepted RequireCanonical k h = refl
+whole-accepted RequireNone k h = absurd (let e : true ≡ false = h in cc e)
+
+none-accepted : (mode : Padding) (k : ℕ) → reads mode false → accepts mode 0 k
+none-accepted Indifferent k h = omega
+none-accepted RequireCanonical k h = absurd (let e : false ≡ true = h in cc e)
+none-accepted RequireNone k h = refl
+
+-- `decode` undoes `encode` for every string of octets, in each mode that takes the encoder's padding.
+pub decode-encode : (url pad : Bool) (mode : Padding) (x : List ℕ) → reads mode pad → Bytes x
+    → decode url mode (encode url pad x) ≡ Ok x
+unfolding replicate
+decode-encode url true mode x r b =
+    (decode-exact url mode (encode url true x) x).1 (b, (pads x, whole-accepted mode (pads x) r, encode-pads url x))
+decode-encode url false mode x r b =
+    (decode-exact url mode (encode url false x) x).1 (b, (0, none-accepted mode (pads x) r, flip (append-nil _)))
+
+-- ---- Every character of an encoding is ASCII
+
+pub encode-ascii : (url pad : Bool) (x : List ℕ) → Bytes x → Ascii (encode url pad x)
+encode-ascii url pad [] b = tt
+encode-ascii url true (a ∷ []) b =
+    let h : a < 256 = b 0 a refl in
+    (sym-ascii url (a / 4) omega, (sym-ascii url (a % 4 * 16) omega, (omega, (omega, tt))))
+encode-ascii url false (a ∷ []) b =
+    let h : a < 256 = b 0 a refl in (sym-ascii url (a / 4) omega, (sym-ascii url (a % 4 * 16) omega, tt))
+encode-ascii url true (a ∷ (c ∷ [])) b =
+    let h : a < 256 = b 0 a refl in
+    let g : c < 256 = b 1 c refl in
+    (sym-ascii url (a / 4) omega, (sym-ascii url (a % 4 * 16 + c / 16) omega, (sym-ascii url (c % 16 * 4) omega, (omega, tt))))
+encode-ascii url false (a ∷ (c ∷ [])) b =
+    let h : a < 256 = b 0 a refl in
+    let g : c < 256 = b 1 c refl in
+    (sym-ascii url (a / 4) omega, (sym-ascii url (a % 4 * 16 + c / 16) omega, (sym-ascii url (c % 16 * 4) omega, tt)))
+encode-ascii url pad (a ∷ (c ∷ (d ∷ rest))) b =
+    let h : a < 256 = b 0 a refl in
+    let g : c < 256 = b 1 c refl in
+    let f : d < 256 = b 2 d refl in
+    (sym-ascii url (a / 4) omega, (sym-ascii url (a % 4 * 16 + c / 16) omega, (sym-ascii url (c % 16 * 4 + d / 64) omega,
+      (sym-ascii url (d % 64) omega, encode-ascii url pad rest (λ i v e. b (suc (suc (suc i))) v e)))))

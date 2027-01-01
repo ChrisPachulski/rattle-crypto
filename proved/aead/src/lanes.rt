@@ -1,0 +1,94 @@
+#![dialect(Rust)]
+// Written for rattle-crypto, 2027-01-01.
+
+//! Four words of 64 bits at a time: everything that uses `std::simd`. Each lane works by itself.
+
+ghost { from Rattle.core.specs.Numbers.Bits use rotate_right };
+
+use std::simd::u64x4;
+
+/// One word in each of the four lanes.
+pub(crate) type Row = u64x4;
+
+#[inline(always)]
+pub(crate) fn row(a: u64, b: u64, c: u64, d: u64) -> Row
+    ensures { result ≡ [ a, b, c, d ] }
+{
+    Row::from_array([a, b, c, d])
+}
+
+#[inline(always)]
+pub(crate) fn words(a: Row) -> [u64; 4]
+    ensures { result ≡ a }
+{
+    a.to_array()
+}
+
+/// The same word in every lane.
+#[inline(always)]
+pub(crate) fn all(x: u64) -> Row
+    ensures { (i : ℕ) → i < 4 → specs.at result i ≡ x }
+{
+    Row::splat(x)
+}
+
+#[inline(always)]
+pub(crate) fn xor(a: Row, b: Row) -> Row
+    ensures { (i : ℕ) → i < 4 → specs.at result i ≡ bit_xor (specs.at a i) (specs.at b i) }
+{
+    a ^ b
+}
+
+#[inline(always)]
+pub(crate) fn and(a: Row, b: Row) -> Row
+    ensures { (i : ℕ) → i < 4 → specs.at result i ≡ bit_and (specs.at a i) (specs.at b i) }
+{
+    a & b
+}
+
+#[inline(always)]
+pub(crate) fn or(a: Row, b: Row) -> Row
+    ensures { (i : ℕ) → i < 4 → specs.at result i ≡ bit_or (specs.at a i) (specs.at b i) }
+{
+    a | b
+}
+
+/// The bits in which `a` and `b` agree.
+#[inline(always)]
+pub(crate) fn xnor(a: Row, b: Row) -> Row
+    ensures { (i : ℕ) → i < 4 → specs.at result i ≡ 2 ^ 64 - 1 - bit_xor (specs.at a i) (specs.at b i) }
+{
+    !(a ^ b)
+}
+
+#[inline(always)]
+pub(crate) fn up(a: Row, by: u64) -> Row
+    requires { by < 64 }
+    ensures { (i : ℕ) → i < 4 → specs.at result i ≡ specs.at a i * 2 ^ by % 2 ^ 64 }
+{
+    a << Row::splat(by)
+}
+
+#[inline(always)]
+pub(crate) fn down(a: Row, by: u64) -> Row
+    requires { by < 64 }
+    ensures { (i : ℕ) → i < 4 → specs.at result i ≡ specs.at a i / 2 ^ by }
+{
+    a >> Row::splat(by)
+}
+
+/// Each word turned right by 16 bits.
+#[inline(always)]
+pub(crate) fn turn16(a: Row) -> Row
+    ensures { (i : ℕ) → i < 4 → specs.at result i ≡ rotate_right 64 (specs.at a i) 16 }
+{
+    or(up(a, 48), down(a, 16))
+}
+
+/// Each word turned right by 32 bits.
+#[inline(always)]
+pub(crate) fn turn32(a: Row) -> Row
+    ensures { (i : ℕ) → i < 4 → specs.at result i ≡ rotate_right 64 (specs.at a i) 32 }
+{
+    or(up(a, 32), down(a, 32))
+}

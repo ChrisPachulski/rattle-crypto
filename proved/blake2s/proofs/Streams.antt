@@ -1,0 +1,55 @@
+-- Taking a message in parts: lemmas that cite no goal. `flush`, `taken` and `last` follow
+-- packages/blake2/proofs/Blake2b.antt (BLAKE2b) of github.com/rattlebell/fundamentals at commit
+-- 47daff1a4202. Licensed under the Apache License, Version 2.0. Modified for rattle-crypto,
+-- 2026-12-31.
+
+from Prim.Native.Nat use min, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Lists use before_pushed
+from Rattle.crypto_rfc7693.specs.Blake2s use F, words
+from Rattle.crypto_rfc7693.specs.Lemmas.Stream use hashed, padded_end, rest_blocks
+from native.List use drop, drop_left, length, lengths, take, take-append-drop, take-take
+from std.Bool use false, true
+from std.List use List, [], append_assoc, ◌++◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- A full block with a byte after it is not the last one.
+pub flush : (h block more : List ℕ) (offset : ℕ)
+    → length block ≡ 64
+    → 0 < length more
+    → let next = (offset + 64) % 2 ^ 64 in
+      hashed h offset (block ++ more) ≡ hashed (F h (words block) next false) next more
+unfolding hashed rest_blocks
+flush h block more offset len follows =
+    let one_more : (length (block ++ more) - 1) / 64 ≡ suc ((length more - 1) / 64) = omega lengths in
+    let front : take 64 (block ++ more) ≡ block = before_pushed block more 64 (sym len) in
+    let rest : drop 64 (block ++ more) ≡ more = rw (sym len) (drop_left block more) in
+    rw (one_more, front, rest) refl
+
+-- Moving the first bytes of `rest` into the block being filled leaves the bytes to hash as they are.
+pub taken : (block rest after : List ℕ) (from to count : ℕ) (new : List ℕ)
+    → to ≡ from + length (take count rest)
+    → to ≤ length block
+    → new ≡ (take from (take to block) ++ take count rest) ++ drop to block
+    → take to new ++ (drop count rest ++ after) ≡ take from block ++ (rest ++ after)
+taken block rest after from to count new ends inside is =
+    let front = take from (take to block) ++ take count rest in
+    let len : length front ≡ to = omega lengths in
+    let least : min from to ≡ from = omega in
+    let start = take-take from to block ∙ ap (λ n. take n block) least in
+    ap (λ list. take to list ++ (drop count rest ++ after)) is
+    ∙ ap (λ list. list ++ (drop count rest ++ after))
+      (before_pushed front (drop to block) to (sym len) ∙ ap (λ list. list ++ take count rest) start)
+    ∙ append_assoc (take from block) (take count rest) (drop count rest ++ after)
+    ∙ ap (take from block ++◌)
+      (sym (append_assoc (take count rest) (drop count rest) after)
+        ∙ ap (λ list. list ++ after) (take-append-drop count rest))
+
+-- What waits at the end is the last block.
+pub last : (h : List ℕ) (offset : ℕ) (pending : List ℕ) (filled : ℕ)
+    → length pending ≡ filled
+    → filled ≤ 64
+    → hashed h offset pending ≡ F h (words (padded_end pending)) ((offset + filled) % 2 ^ 64) true
+unfolding hashed rest_blocks
+last h offset pending filled len few =
+    let none : (length pending - 1) / 64 ≡ 0 = omega in
+    rw (none, len) refl

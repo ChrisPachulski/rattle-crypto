@@ -3,9 +3,8 @@ rattle_crypto
 This library was written to replace the crates below. Its names, signatures, error messages and results
 follow theirs, and short declarations are the same. Their licences are kept here.
 
-src/aes.rs uses the bit layout of aes_ct64 and src/ghash.rs the method of ghash_ctmul64, both from BearSSL
-by Thomas Pornin. The S-box in src/aes.rs is the circuit of Joan Boyar and Rene Peralta ("A small depth-16
-circuit for the AES S-box").
+The proved cores (proved/, and twin/, which is made from it) contain code, definitions and proofs of the
+projects under "Copied into proved/" at the end of this file.
 
 src/signature.rs follows the names and decisions of ring 0.17.14 (Apache-2.0 AND ISC). A comparison of the
 sources found only declarations in common. ring is used by the tests in oracle/, as a crate.
@@ -413,3 +412,54 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+
+===============================================================================
+Copied into proved/
+
+rattle-sha2, rattle-tls and rattle-jose (MIT)
+  https://github.com/mikekelly/rattle-sha2, commit 70a0029
+  https://github.com/mikekelly/rattle-tls, commit 567e629
+  https://github.com/mikekelly/rattle-jose, commit 79e35df
+  - proved/fips180 and proved/sha256: the definition of SHA-256, and parts of its proofs, from rattle-sha2.
+  - proved/fips180/specs/Hkdf256.antt: after the HKDF definition of rattle-tls.
+  - proved/base64: the definition of RFC 4648 and its exactness laws started from rattle-jose.
+  The crates were renamed to crypto_*, and files were changed.
+
+MIT License
+
+Copyright (c) 2026 Mike Kelly
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+rattlebell/fundamentals (Apache-2.0: third_party/APACHE-2.0.txt, and proved/aead/LICENSE)
+  https://github.com/rattlebell/fundamentals
+  That repository has no NOTICE file and no copyright line of its own at these commits.
+  - proved/aead: packages/aead at commit bc097fd7e0a07eda352d5353ea04408eae4ecaad. Changed: the package is
+    named crypto_aead (each file this touched says so at its top), and BUILD.bazel is ours. AES-GCM makes its
+    key stream sixteen blocks at a time on vectors, where the original makes four blocks at a time on 64-bit
+    words: src/wide.rt and src/lanes.rt and what belongs to them in specs/ and proofs/ are new, and
+    src/{aes,construction,gcm}.rt and their proofs are changed. Each of these files says so at its top.
+  - proved/blake2s and proved/rfc7693/lemmas/Stream.antt: parts started from packages/blake2 at commit
+    47daff1a4202. Modified: each file says so at its top.
+
+HACL* and libcrux (Apache-2.0: third_party/APACHE-2.0.txt), through rattle-sha2
+  https://github.com/hacl-star/hacl-star, commit f557259007db
+  https://github.com/cryspen/libcrux, commit ba253df469d8
+  Copyright the HACL* authors and the libcrux authors.
+  - proved/fips180/specs/Sha256.antt transliterates HACL*'s F* specification of SHA-256. It is modified.

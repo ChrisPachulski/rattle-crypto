@@ -1,0 +1,103 @@
+-- Written for rattle-crypto, 2027-01-01.
+
+-- `src/lanes.rt`: each operation on vectors does to each lane what its contract says.
+from RattleGenerated.Prelude use ThisTarget
+mod Lanes {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+use Rattle.crypto_aead.crate.needs {𝓁} as needs
+from Rattle.core.specs.Numbers.Bits use rotate_right
+from Rattle.crypto_aead.specs.Bytes use at
+from native.Bits use mul-two-pow-bit_or
+from native.List use get_or-map_of_lt, length, replicate
+from std.List use List, [], zip_with, ◌∷◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+zipped : (f : ℕ → ℕ → ℕ) (a b : List ℕ) (i : ℕ) → i < length a → i < length b
+    → at (zip_with f a b) i ≡ f (at a i) (at b i)
+unfolding zip_with
+zipped _ [] _ _ inside _ = absurd (omega only inside)
+zipped _ (_ ∷ _) [] _ _ inside = absurd (omega only inside)
+zipped _ (_ ∷ _) (_ ∷ _) zero _ _ = refl
+zipped f (_ ∷ a) (_ ∷ b) (suc i) inside inside' = zipped f a b i (omega only inside) (omega only inside')
+
+four : (f : ℕ → ℕ → ℕ) (a b result : List ℕ) → length a ≡ 4 → length b ≡ 4 → result ≡ zip_with f a b
+    → (i : ℕ) → i < 4 → at result i ≡ f (at a i) (at b i)
+four f a b _ long long' is i inside =
+    ap (λ list. at list i) is ∙ zipped f a b i (omega only (long, inside)) (omega only (long', inside))
+
+same_in_all : (x count i : ℕ) → i < count → at (replicate count x) i ≡ x
+unfolding replicate
+same_in_all _ zero _ inside = absurd (omega only inside)
+same_in_all _ (suc _) zero _ = refl
+same_in_all x (suc count) (suc i) inside = same_in_all x count i (omega only inside)
+
+pub lanes-all-returns : needs.lanes-all-returns-goal
+lanes-all-returns known i inside =
+    ap (λ list. at list i) known.splat.ensures.value ∙ same_in_all known.args.x 4 i inside
+
+pub lanes-xor-returns : needs.lanes-xor-returns-goal
+lanes-xor-returns known =
+    four bit_xor known.args.a known.args.b _ known.ranges.a-length known.ranges.b-length known.bitxor.ensures.value
+
+pub lanes-and-returns : needs.lanes-and-returns-goal
+lanes-and-returns known =
+    four bit_and known.args.a known.args.b _ known.ranges.a-length known.ranges.b-length known.bitand.ensures.value
+
+pub lanes-or-returns : needs.lanes-or-returns-goal
+lanes-or-returns known =
+    four bit_or known.args.a known.args.b _ known.ranges.a-length known.ranges.b-length known.bitor.ensures.value
+
+pub lanes-xnor-returns : needs.lanes-xnor-returns-goal
+lanes-xnor-returns known i inside =
+    ap (λ list. at list i) known.not.ensures.value
+    ∙ get_or-map_of_lt known.bitxor.result 0 0 i (λ x. 2 ^ 64 - 1 - x)
+        (omega only (inside, known.bitxor.range-length))
+    ∙ ap (λ x. 2 ^ 64 - 1 - x)
+        (four bit_xor known.args.a known.args.b _ known.ranges.a-length known.ranges.b-length
+          known.bitxor.ensures.value i inside)
+
+-- The amount of a shift, as the machine reads it.
+amount : (by : ℕ) (splat : List ℕ) (i : ℕ) → by < 64 → i < 4 → splat ≡ replicate 4 by → at splat i % 64 ≡ by
+amount by splat i small inside is =
+    ap (λ it. it % 64) (ap (λ list. at list i) is ∙ same_in_all by 4 i inside) ∙ omega only small
+
+pub lanes-up-returns : needs.lanes-up-returns-goal
+lanes-up-returns known i inside =
+    four (λ x y. x * 2 ^ (y % 64) % 2 ^ 64) known.args.a known.splat.result _ known.ranges.a-length
+      known.splat.range-length known.shl.ensures.value i inside
+    ∙ ap (λ by. at known.args.a i * 2 ^ by % 2 ^ 64)
+        (amount known.args.by known.splat.result i known.requires inside known.splat.ensures.value)
+
+pub lanes-down-returns : needs.lanes-down-returns-goal
+lanes-down-returns known i inside =
+    four (λ x y. x / 2 ^ (y % 64)) known.args.a known.splat.result _ known.ranges.a-length known.splat.range-length
+      known.shr.ensures.value i inside
+    ∙ ap (λ by. at known.args.a i / 2 ^ by)
+        (amount known.args.by known.splat.result i known.requires inside known.splat.ensures.value)
+
+-- Two shifts that turn a word.
+turned-16 : (x : ℕ) → x < 2 ^ 64 → bit_or (x * 2 ^ 48 % 2 ^ 64) (x / 2 ^ 16) ≡ rotate_right 64 x 16
+turned-16 x below =
+    let sum : (x % 2 ^ 16) * 2 ^ 48 + x / 2 ^ 16 ≡ (x * 2 ^ 48 + x / 2 ^ 16) % 2 ^ 64 = omega only below in
+    ap (λ it. bit_or it (x / 2 ^ 16)) {y = (x % 2 ^ 16) * 2 ^ 48} (omega only)
+    ∙ mul-two-pow-bit_or 48 (x % 2 ^ 16) (x / 2 ^ 16) (omega only below)
+    ∙ sum
+
+turned-32 : (x : ℕ) → x < 2 ^ 64 → bit_or (x * 2 ^ 32 % 2 ^ 64) (x / 2 ^ 32) ≡ rotate_right 64 x 32
+turned-32 x below =
+    let sum : (x % 2 ^ 32) * 2 ^ 32 + x / 2 ^ 32 ≡ (x * 2 ^ 32 + x / 2 ^ 32) % 2 ^ 64 = omega only below in
+    ap (λ it. bit_or it (x / 2 ^ 32)) {y = (x % 2 ^ 32) * 2 ^ 32} (omega only)
+    ∙ mul-two-pow-bit_or 32 (x % 2 ^ 32) (x / 2 ^ 32) (omega only below)
+    ∙ sum
+
+pub lanes-turn16-returns : needs.lanes-turn16-returns-goal
+lanes-turn16-returns known i inside =
+    known.or.ensures.value i inside
+    ∙ ap₂ bit_or (known.up.ensures.value i inside) (known.down.ensures.value i inside)
+    ∙ turned-16 (at known.args.a i) (known.ranges.a-lanes i inside)
+
+pub lanes-turn32-returns : needs.lanes-turn32-returns-goal
+lanes-turn32-returns known i inside =
+    known.or.ensures.value i inside
+    ∙ ap₂ bit_or (known.up.ensures.value i inside) (known.down.ensures.value i inside)
+    ∙ turned-32 (at known.args.a i) (known.ranges.a-lanes i inside)

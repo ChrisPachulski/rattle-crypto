@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use rattle_crypto_core::mac;
+
 use crate::sha2::{Digest, Output};
 use crate::subtle::equal;
 
@@ -48,43 +50,62 @@ pub trait Mac: Sized {
     fn verify_slice(self, tag: &[u8]) -> Result<(), MacError>;
 }
 
-/// The two hashes, each with its padded key already in.
+/// A keyed state: what HMAC and HKDF need of a hash.
+#[doc(hidden)]
+pub trait Keyed: Clone {
+    fn with_key(key: &[u8]) -> Self;
+    fn absorb(&mut self, data: &[u8]);
+    fn tag(self) -> Output;
+    /// HKDF's expansion under this key. False if that is too long.
+    fn expand(&self, info: &[u8], okm: &mut [u8]) -> bool;
+}
+
+/// HMAC-SHA-256, which `proved/mac` computes.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct HmacSha256(mac::HmacSha256);
+
+impl Keyed for HmacSha256 {
+    fn with_key(key: &[u8]) -> HmacSha256 {
+        HmacSha256(mac::HmacSha256::new(key))
+    }
+
+    fn absorb(&mut self, data: &[u8]) {
+        self.0.update(data);
+    }
+
+    fn tag(self) -> Output {
+        Output::from(self.0.finalize())
+    }
+
+    fn expand(&self, info: &[u8], okm: &mut [u8]) -> bool {
+        mac::hkdf_expand_from(&self.0, info, okm)
+    }
+}
+
+/// A MAC of the hash `D`, with its key already in.
 #[derive(Clone)]
 pub struct Hmac<D: Digest> {
-    inner: D,
-    outer: D,
+    keyed: D::Keyed,
 }
 
 impl<D: Digest> Hmac<D> {
     pub(crate) fn with_key(key: &[u8]) -> Hmac<D> {
-        let mut block = [0u8; 64];
-        if key.len() > 64 {
-            let short = D::digest(key);
-            block[..32].copy_from_slice(short.as_slice());
-        } else {
-            block[..key.len()].copy_from_slice(key);
+        Hmac {
+            keyed: <D::Keyed as Keyed>::with_key(key),
         }
-        let mut inner_pad = [0x36u8; 64];
-        let mut outer_pad = [0x5cu8; 64];
-        for i in 0..64usize {
-            inner_pad[i] ^= block[i];
-            outer_pad[i] ^= block[i];
-        }
-        let mut inner = D::new();
-        inner.update(inner_pad.as_slice());
-        let mut outer = D::new();
-        outer.update(outer_pad.as_slice());
-        Hmac { inner, outer }
     }
 
     pub(crate) fn absorb(&mut self, data: &[u8]) {
-        self.inner.update(data);
+        self.keyed.absorb(data);
     }
 
     pub(crate) fn tag(self) -> Output {
-        let Hmac { inner, mut outer } = self;
-        outer.update(inner.finalize().as_slice());
-        outer.finalize()
+        self.keyed.tag()
+    }
+
+    pub(crate) fn expand(&self, info: &[u8], okm: &mut [u8]) -> bool {
+        self.keyed.expand(info, okm)
     }
 }
 
@@ -94,12 +115,12 @@ impl<D: Digest> Mac for Hmac<D> {
     }
 
     fn update(&mut self, data: &[u8]) {
-        self.inner.update(data);
+        self.absorb(data);
     }
 
     fn chain_update(self, data: &[u8]) -> Hmac<D> {
         let mut mac = self;
-        mac.inner.update(data);
+        mac.absorb(data);
         mac
     }
 

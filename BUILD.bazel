@@ -1,32 +1,19 @@
 load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
-load("@rules_cc//cc:cc_library.bzl", "cc_library")
 
-# AES-256-GCM for processors with instructions for it, and what finds out if this is one. Each
-# function names the instructions that it needs, so no option here does. It is optimized in every
-# mode, since Bazel's default one leaves C as slow as it can be.
-cc_library(
-    name = "gcm",
-    srcs = ["c/gcm.c"],
-    copts = [
-        "-O2",
-        "-fvisibility=hidden",
-    ],
-)
-
+# The names of the usual crates, over the proved cores in proved/. It isn't proved itself.
 rattle_library(
     name = "rattle_crypto",
-    cc_deps = [":gcm"],
-    # A static in src/kernels.rs calls into the library.
-    const_eval = True,
     proved = False,
     visibility = ["//visibility:public"],
-    deps = ["@rattle//library/std"],
+    deps = [
+        "//proved/core:rattle_crypto_core",
+        "@rattle//library/std",
+    ],
 )
 
 # bazel test //:rattle_crypto_test
 rattle_test(
     name = "rattle_crypto_test",
-    cc_deps = [],
     crate = ":rattle_crypto",
     proved = False,
 )

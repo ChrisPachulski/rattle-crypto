@@ -1,0 +1,90 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.crypto_aead.specs.Algorithms use aes_gcm, seal
+from Rattle.crypto_gcm.crate.needs use impl-Aes256Gcm-open_in_place-copy_from_slice-allowed-goal,
+    impl-Aes256Gcm-open_in_place-returns-then-len-gt2305843009213693951-clause-refused-goal,
+    impl-Aes256Gcm-seal_in_place-copy_from_slice-2-allowed-goal, impl-Aes256Gcm-seal_in_place-copy_from_slice-allowed-goal,
+    impl-Aes256Gcm-seal_in_place-index-requires-goal, impl-Aes256Gcm-seal_in_place-returns-clause-sealed-goal,
+    impl-Aes256Gcm-seal_in_place-returns-in-Err-clause-beyond-goal
+from Rattle.crypto_gcm.specs.Lemmas.InPlace use length_opened, length_sealed, too_long, within_limit
+from RattleGenerated.Prelude use Ok
+from native.List use drop, elements, length, lengths, take, take-append-drop
+from std.List use List, ◌++◌
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, elements, lengths)
+
+pub impl-Aes256Gcm-seal_in_place-returns-in-Err-clause-beyond {𝓁} :
+    impl-Aes256Gcm-seal_in_place-returns-in-Err-clause-beyond-goal {𝓁}
+impl-Aes256Gcm-seal_in_place-returns-in-Err-clause-beyond known _ =
+    (inl
+        (too_long known.fields_of-self.state known.args.iv.now known.args.aad.now known.args.text.old known.in-Err.field-0
+          (sym known.seal.ensures.value ∙ known.in-Err.is)),
+      known.end-text)
+
+pub impl-Aes256Gcm-seal_in_place-index-requires {𝓁} : impl-Aes256Gcm-seal_in_place-index-requires-goal {𝓁}
+impl-Aes256Gcm-seal_in_place-index-requires known =
+    let long = length_sealed known.fields_of-self.state known.args.iv.now known.args.aad.now known.args.text.old
+          known.in-Ok.field-0 (sym known.seal.ensures.value ∙ known.in-Ok.is) in
+    grind (auto, long)
+
+pub impl-Aes256Gcm-seal_in_place-copy_from_slice-allowed {𝓁} :
+    impl-Aes256Gcm-seal_in_place-copy_from_slice-allowed-goal {𝓁}
+impl-Aes256Gcm-seal_in_place-copy_from_slice-allowed known =
+    let long = length_sealed known.fields_of-self.state known.args.iv.now known.args.aad.now known.args.text.old
+          known.in-Ok.field-0 (sym known.seal.ensures.value ∙ known.in-Ok.is) in
+    grind (auto, lengths, long)
+
+pub impl-Aes256Gcm-seal_in_place-copy_from_slice-2-allowed {𝓁} :
+    impl-Aes256Gcm-seal_in_place-copy_from_slice-2-allowed-goal {𝓁}
+impl-Aes256Gcm-seal_in_place-copy_from_slice-2-allowed known =
+    let long = length_sealed known.fields_of-self.state known.args.iv.now known.args.aad.now known.args.text.old
+          known.in-Ok.field-0 (sym known.seal.ensures.value ∙ known.in-Ok.is) in
+    grind (auto, lengths, long)
+
+pub impl-Aes256Gcm-seal_in_place-returns-clause-sealed {𝓁} :
+    impl-Aes256Gcm-seal_in_place-returns-clause-sealed-goal {𝓁}
+impl-Aes256Gcm-seal_in_place-returns-clause-sealed known t is =
+    let sealed : List ℕ = known.in-Ok.field-0 in
+    let n = length known.args.text.old in
+    let front : known.args.text.new ≡ take n sealed = grind (auto, known.end-text) in
+    let back : t ≡ drop n sealed = grind (auto, is) in
+    (omega (auto, known.if-len-gt2305843009213693951.is, known.len.ensures.value),
+      ap (λ key. seal aes_gcm key known.args.iv.now known.args.aad.now known.args.text.old) known.fields_of-self.is
+      ∙ sym known.seal.ensures.value
+      ∙ known.in-Ok.is
+      ∙ ap Ok (sym (ap₂ ◌++◌ front back ∙ take-append-drop n sealed)))
+
+pub impl-Aes256Gcm-open_in_place-returns-then-len-gt2305843009213693951-clause-refused {𝓁} :
+    impl-Aes256Gcm-open_in_place-returns-then-len-gt2305843009213693951-clause-refused-goal {𝓁}
+impl-Aes256Gcm-open_in_place-returns-then-len-gt2305843009213693951-clause-refused known _ =
+    (known.end-text, λ long short plain is.
+        let fits = within_limit known.args.self.now known.args.iv.now known.args.aad.now plain known.args.text.old
+              known.args.tag.now long is in
+        elim known.after-if-len-ne16-2.branch [
+          | inl way ↦
+              elim way.after-if-len-ne16-3.branch [
+                | inl way ↦ way.if-len-ne16.is (known.len.ensures.value ∙ long)
+                | inr way ↦
+                    absurd (omega only (way.if-len-gt68719476704.is, way.len-else-len-ne16.ensures.value, fits))
+              ]
+          | inr way ↦
+              absurd
+                (omega only (way.if-len-gt2305843009213693951.is, way.len-else-len-gt68719476704.ensures.value, short))
+        ])
+
+pub impl-Aes256Gcm-open_in_place-copy_from_slice-allowed {𝓁} :
+    impl-Aes256Gcm-open_in_place-copy_from_slice-allowed-goal {𝓁}
+impl-Aes256Gcm-open_in_place-copy_from_slice-allowed known =
+    let text = known.args.text.old in
+    let tag = known.args.tag.now in
+    let plain : List ℕ = known.in-Ok.field-0 in
+    let whole : known.as_slice.result.now ≡ text ++ tag = grind auto in
+    let is = (known.open.ensures.value plain).0 known.in-Ok.is ∙ ap Ok whole in
+    let long = length_opened known.fields_of-self.state known.args.iv.now known.args.aad.now plain text tag
+          (sym known.len.ensures.value ∙ known.if-len-ne16.is) is in
+    grind (auto, long)

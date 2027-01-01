@@ -1,0 +1,115 @@
+-- BLAKE2s without a key, as a function of what is left of the message: how code hashes a message
+-- that comes in parts.
+--
+-- The functions `rest_blocks`, `hashed` and `padded_end` follow `over_blocks`, `hashed` and
+-- `padded` of packages/blake2/specs/Rfc7693.antt in github.com/rattlebell/fundamentals at commit
+-- 47daff1a4202 (BLAKE2b; Apache License 2.0, see NOTICE). Modified for rattle-crypto, 2026-12-31.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.crypto_rfc7693.specs.Blake2s use
+    F, blake2s, block_at, block_count, data_blocks, first_bytes, first_state, over_blocks, padded, words
+from Rattle.crypto_rfc7693.specs.Lemmas.Mixing use F-offset
+from native.Bool use eqb
+from native.List use
+    drop, drop-append_of_le, drop-drop, length, length-drop, lengths, replicate, take, take-append_of_le,
+    take_of_length-le
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- At most 64 bytes, with zeros after them up to the end of a block.
+unfoldable pub padded_end : (bytes : List ℕ) → List ℕ
+padded_end bytes = bytes ++ replicate (64 - length bytes) 0
+
+-- The blocks of `bytes`, of which `before_last` come before the last one. The offset counts the
+-- bytes before `bytes`, modulo 2^64.
+unfoldable pub rest_blocks : (before_last : ℕ) (h : List ℕ) (offset : ℕ) (bytes : List ℕ) → List ℕ
+rest_blocks zero h offset bytes = F h (words (padded_end bytes)) ((offset + length bytes) % 2 ^ 64) true
+rest_blocks (suc more) h offset bytes =
+  let offset = (offset + 64) % 2 ^ 64 in
+  rest_blocks more (F h (words (take 64 bytes)) offset false) offset (drop 64 bytes)
+
+-- The last block holds 1 to 64 bytes, or none if `bytes` is empty.
+unfoldable pub hashed : (h : List ℕ) (offset : ℕ) (bytes : List ℕ) → List ℕ
+hashed h offset bytes = rest_blocks ((length bytes - 1) / 64) h offset bytes
+
+next : (i : ℕ) (h d : List ℕ)
+    → F (over_blocks i h d) (words (take 64 (drop (64 * i) d))) ((i + 1) * 64 % 2 ^ 64) false
+      ≡ over_blocks (suc i) h d
+unfolding over_blocks block_at
+next i h d = F-offset (over_blocks i h d) (words (take 64 (drop (64 * i) d))) ((i + 1) * 64) false
+
+-- The message m with z zeros after it fills N + 1 blocks, and the last has a byte of m unless m
+-- is empty. After i of them, the rest of the message gives the rest of the RFC's loop.
+from_block : (n i N : ℕ) (h m : List ℕ) (z : ℕ)
+    → i + n ≡ N
+    → 64 * N ≤ length m
+    → length m + z ≡ 64 * (N + 1)
+    → let d = m ++ replicate z 0 in
+      rest_blocks n (over_blocks i h d) (64 * i % 2 ^ 64) (drop (64 * i) m)
+      ≡ F (over_blocks N h d) (block_at d N) (length m) true
+unfolding rest_blocks padded_end block_at
+from_block zero i N h m z at enough whole =
+    let here : i ≡ N = omega in
+    let d = m ++ replicate z 0 in
+    let left = drop (64 * N) m in
+    let len : length left ≡ length m - 64 * N = length-drop (64 * N) m in
+    let zeros : 64 - length left ≡ z = omega in
+    let offset : (64 * N % 2 ^ 64 + length left) % 2 ^ 64 ≡ length m % 2 ^ 64 = omega in
+    let last : take 64 (drop (64 * N) d) ≡ left ++ replicate z 0 =
+        ap (take 64) (drop-append_of_le (64 * N) m (replicate z 0) enough)
+          ∙ take_of_length-le (left ++ replicate z 0) {i = 64} (omega lengths) in
+    rw (here, zeros, offset, last) (F-offset (over_blocks N h d) (words (left ++ replicate z 0)) (length m) true)
+from_block (suc n) i N h m z at enough whole =
+    let d = m ++ replicate z 0 in
+    let t = 64 * i in
+    let fits : 64 * (i + 1) ≤ length m = omega in
+    let long : 64 ≤ length (drop t m) = omega (length-drop t m) in
+    let block : take 64 (drop t m) ≡ take 64 (drop t d) =
+        sym (ap (take 64) (drop-append_of_le t m (replicate z 0) omega)
+          ∙ take-append_of_le 64 (drop t m) (replicate z 0) long) in
+    let offset : (64 * i % 2 ^ 64 + 64) % 2 ^ 64 ≡ 64 * suc i % 2 ^ 64 = omega in
+    let count : 64 * suc i % 2 ^ 64 ≡ (i + 1) * 64 % 2 ^ 64 = omega in
+    let rest : drop 64 (drop t m) ≡ drop (64 * suc i) m =
+        let k : t + 64 ≡ 64 * suc i = omega in drop-drop 64 t m ∙ ap (λ j. drop j m) k in
+    let step : F (over_blocks i h d) (words (take 64 (drop t m))) (64 * suc i % 2 ^ 64) false
+        ≡ over_blocks (suc i) h d =
+      rw (block, count) (next i h d) in
+    rw (offset, rest, step) (from_block n (suc i) N h m z omega enough whole)
+no_key : padded [] ≡ []
+unfolding padded replicate
+no_key = refl
+
+padded-is : (m : List ℕ) → padded m ≡ m ++ replicate (64 * ((length m + 63) / 64) - length m) 0
+unfolding padded
+padded-is m = refl
+
+not_empty : (b : ℕ) (m : List ℕ) → eqb (0 + length (b ∷ m)) 0 ≡ false
+not_empty b m = grind
+
+-- Without a key, the data blocks are the message and zeros.
+unkeyed_blocks : (m : List ℕ)
+    → data_blocks [] m ≡ m ++ replicate (64 * ((length m - 1) / 64 + 1) - length m) 0
+unfolding data_blocks
+unkeyed_blocks [] = refl
+unkeyed_blocks (b ∷ m) =
+    let count : 64 * ((length (b ∷ m) + 63) / 64) ≡ 64 * ((length (b ∷ m) - 1) / 64 + 1) = omega in
+    rw (not_empty b m, no_key) (whole b m ∙ ap (λ k. (b ∷ m) ++ replicate (k - length (b ∷ m)) 0) count)
+  where
+    whole : (b : ℕ) (m : List ℕ)
+        → padded (b ∷ m) ≡ (b ∷ m) ++ replicate (64 * ((length (b ∷ m) + 63) / 64) - length (b ∷ m)) 0
+    whole b m = padded-is (b ∷ m)
+
+unkeyed_count : (m : List ℕ) → block_count 0 (length m) - 1 ≡ (length m - 1) / 64
+unfolding block_count
+unkeyed_count [] = refl
+unkeyed_count (b ∷ m) = rw (not_empty b m) omega
+
+-- The RFC's hash of a whole message, with a digest of nn bytes.
+pub streamed : (nn : ℕ) (m : List ℕ) → first_bytes nn (hashed (first_state 0 nn) 0 m) ≡ blake2s nn [] m
+unfolding blake2s hashed over_blocks
+streamed nn m =
+    let N = (length m - 1) / 64 in
+    let z = 64 * (N + 1) - length m in
+    rw (unkeyed_blocks m, unkeyed_count m) (
+      ap (first_bytes nn) (from_block N 0 N (first_state 0 nn) m z omega omega omega))

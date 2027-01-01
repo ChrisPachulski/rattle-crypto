@@ -1,0 +1,537 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
+from Rattle.crypto_rfc8017.specs.Rsa use EMSA_PKCS1_v1_5_ENCODE, OS2IP, sha256_prefix
+from Rattle.crypto_rfc8017.specs.Lemmas.Octets use encodes, padded
+from Rattle.crypto_rsa.crate.needs use
+    encode-padding-preserved-goal,
+    encode-returns-goal,
+    exponent-returns-then-e-eq0-clause-refuses-goal,
+    limbs-from_bytes-returns-goal,
+    limbs-from_bytes-words-init-goal,
+    limbs-from_bytes-words-preserved-goal,
+    limbs-is_less-limbs-init-goal,
+    limbs-is_less-returns-then-left-right-goal,
+    limbs-is_zero-returns-goal,
+    limbs-is_zero-returns-then-number-ne0-goal,
+    limbs-subtract-limbs-preserved-goal,
+    limbs-subtract-returns-goal,
+    montgomery-double-limbs-preserved-goal,
+    montgomery-double-reduce-requires-goal,
+    montgomery-double-returns-goal,
+    montgomery-multiply-returns-goal,
+    montgomery-multiply-row-top-requires-goal,
+    montgomery-multiply-rows-init-goal,
+    montgomery-multiply-rows-preserved-goal,
+    montgomery-negated_inverse-steps-preserved-goal,
+    montgomery-power-multiply-square-requires-goal,
+    montgomery-power-returns-goal,
+    montgomery-r_squared-bits-init-goal,
+    montgomery-r_squared-doublings-init-goal,
+    montgomery-r_squared-doublings-preserved-goal,
+    montgomery-r_squared-returns-goal,
+    montgomery-r_squared-squarings-init-goal,
+    montgomery-r_squared-squarings-preserved-goal,
+    montgomery-raise-multiply-square-requires-goal,
+    montgomery-raise-returns-goal,
+    montgomery-raise-returns-then-exponent-eq0-goal,
+    montgomery-raise-returns-then-exponent-eq1-goal,
+    montgomery-reduce-returns-goal,
+    montgomery-row-limbs-init-goal,
+    montgomery-row-limbs-preserved-goal,
+    montgomery-row-returns-goal,
+    verify-power-opened-requires-goal,
+    verify-returns-clause-decides-goal,
+    verify-returns-clause-standard-goal,
+    verify-returns-then-n-eq0-clause-decides-goal,
+    verify-returns-then-n-eq0-clause-standard-goal
+from Rattle.crypto_rsa.specs.Limbs use low, value, word
+from Rattle.crypto_rsa.specs.Lemmas.Loops use clearing, doubled-whole, doublings-begin, doublings-turn, powered, product-begin, product-end, product-turn, raised-even, raised-odd, raised-once, raised-square, reduce-over, reduce-under, row-begin, row-end, row-turn, squarings-begin, squarings-end, squarings-turn
+from Rattle.crypto_rsa.specs.Lemmas.Modular use newton-step, whole
+from Rattle.crypto_rsa.specs.Lemmas.Powers use scales
+from Rattle.crypto_rsa.specs.Lemmas.Steps use decides, double-step, low-whole, positive, subtract-step, words-begin, words-done, words-rest, words-turn
+from Rattle.crypto_rsa.specs.Lemmas.Values use at, value-low
+from Rattle.crypto_rsa.specs.Lemmas.Whole use even-modulus, key-limbs, leading-zero, refused, too-long, top-limb, true_or_false, verdict
+from RattleGenerated.Prelude use
+    List, Some, [], false, inl, inr, length, refl, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from RattleLanguage.Target use address_space
+from native.List use get_elem?, get_or, get_or-eq_default, replicate, set
+from std.List use append_assoc
+from std.Path use ap, ap₂, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (with_elements)
+
+-- ── limbs.rt ──────────────────────────────────────────────────────────────────────────────────
+
+pub limbs-from_bytes-words-init {𝓁} : limbs-from_bytes-words-init-goal {𝓁}
+limbs-from_bytes-words-init known =
+    words-begin _ _ _ known.with_capacity-limbs.ensures.value known.len-end.ensures.value
+
+pub limbs-from_bytes-words-preserved {𝓁} : limbs-from_bytes-words-preserved-goal {𝓁}
+limbs-from_bytes-words-preserved known =
+    words-turn _ _ _ _ _ _ _ _ _ _ _ _ _ _ known.words.invariant known.words-test.is known.at.is
+      known.push.ensures.value known.from_be_bytes.ensures.value.0
+      known.element-bytes.is known.element-bytes-2.is known.element-bytes-3.is known.element-bytes-4.is
+      known.element-bytes-5.is known.element-bytes-6.is known.element-bytes-7.is known.element-bytes-8.is
+
+pub limbs-is_less-limbs-init {𝓁} : limbs-is_less-limbs-init-goal {𝓁}
+limbs-is_less-limbs-init known =
+    let a : length known.args.left.now ≡ known.len-i.result = sym known.len-i.ensures.value in
+    let l : low known.len-i.result known.args.left.now ≡ value known.args.left.now =
+        ap (λ k. low k known.args.left.now) (sym a) ∙ sym (value-low known.args.left.now) in
+    let r : low known.len-i.result known.args.right.now ≡ value known.args.right.now =
+        ap (λ k. low k known.args.right.now) (sym a ∙ known.requires) ∙ sym (value-low known.args.right.now) in
+    (omega only a, omega only (l, r))
+
+pub limbs-is_less-returns-then-left-right {𝓁} : limbs-is_less-returns-then-left-right-goal {𝓁}
+limbs-is_less-returns-then-left-right known =
+    let L = known.args.left.now in
+    let R = known.args.right.now in
+    let up : known.limbs.i ≡ suc known.i.result = omega only (known.i.is, known.limbs-test.is) in
+    decides L R known.i.result known.element-left.value known.element-right.value
+      known.ranges.left-items known.ranges.right-items known.requires (omega only (up, known.limbs.invariant.0))
+      (subst (λ k. value L + low k R ≡ value R + low k L) up known.limbs.invariant.1)
+      known.element-left.is known.element-right.is known.if-left-right.is
+
+pub limbs-is_zero-returns-then-number-ne0 {𝓁} : limbs-is_zero-returns-then-number-ne0-goal {𝓁}
+limbs-is_zero-returns-then-number-ne0 known =
+    let no_zero = positive known.args.number.now known.limbs.i known.element-number.value (grind) known.element-number.is
+          known.if-number-ne0.is in
+    let never : false ≡ true → ⊥ = grind in
+    (λ f. absurd (never f), λ z. absurd (no_zero z))
+
+pub limbs-is_zero-returns {𝓁} : limbs-is_zero-returns-goal {𝓁}
+limbs-is_zero-returns known =
+    let all : low known.limbs.i known.args.number.now ≡ value known.args.number.now =
+        low-whole known.args.number.now known.limbs.i (grind) (grind) in
+    (λ _. sym all ∙ known.limbs.invariant, λ _. refl)
+
+pub limbs-subtract-limbs-preserved {𝓁} : limbs-subtract-limbs-preserved-goal {𝓁}
+limbs-subtract-limbs-preserved known =
+    let n : (known.limbs.i + 1) % address_space known.target ≡ suc known.limbs.i = grind in
+    let arithmetic : (known.after-if-first.value ≤ 1)
+        × (known.overflowing_sub-rest.result.0 + known.element-amount.value + known.limbs.borrow
+          ≡ known.element-number.value + known.after-if-first.value * word) = grind in
+    subtract-step known.limbs.number known.args.number.old known.args.amount.now known.limbs.i _ known.limbs.borrow
+      known.after-if-first.value known.element-number.value known.element-amount.value known.overflowing_sub-rest.result.0
+      known.limbs.invariant (grind) known.element-number.is known.element-amount.is n arithmetic.0 arithmetic.1
+
+pub montgomery-double-limbs-preserved {𝓁} : montgomery-double-limbs-preserved-goal {𝓁}
+montgomery-double-limbs-preserved known =
+    let n : (known.limbs.i + 1) % address_space known.target ≡ suc known.limbs.i = grind in
+    let c : known.carry.result ≤ 1 = grind in
+    let arithmetic : known.wrapping_add-number.result + known.carry.result * word
+        ≡ 2 * known.element-number.value + known.limbs.carry = grind in
+    double-step known.limbs.number known.args.number.old known.limbs.i _ known.limbs.carry known.carry.result
+      known.element-number.value known.wrapping_add-number.result known.limbs.invariant (grind) known.element-number.is n c
+      arithmetic
+
+pub montgomery-double-reduce-requires {𝓁} : montgomery-double-reduce-requires-goal {𝓁}
+montgomery-double-reduce-requires known =
+    let whole = doubled-whole known.limbs.number known.args.number.old known.limbs.i (length known.args.modulus.now)
+          known.limbs.carry known.limbs.invariant.0 known.requires.0 (grind) known.limbs.invariant.3 in
+    (known.limbs.invariant.0 ∙ known.requires.0, omega only (whole, known.requires.1))
+
+pub montgomery-double-returns {𝓁} : montgomery-double-returns-goal {𝓁}
+montgomery-double-returns known =
+    let whole = doubled-whole known.limbs.number known.args.number.old known.limbs.i (length known.args.modulus.now)
+          known.limbs.carry known.limbs.invariant.0 known.requires.0 (grind) known.limbs.invariant.3 in
+    ap value known.end-number ∙ known.reduce.ensures.value
+      ∙ ap (λ z. z % value known.args.modulus.now) whole
+
+pub montgomery-negated_inverse-steps-preserved {𝓁} : montgomery-negated_inverse-steps-preserved-goal {𝓁}
+montgomery-negated_inverse-steps-preserved known =
+    let n : (known.steps.i + 1) % 2 ^ 32 ≡ suc known.steps.i = grind in
+    let x : known.wrapping_mul-x.result
+        ≡ known.steps.x * ((known.args.low * known.steps.x % word + 2) % word) % word =
+        known.wrapping_mul-x.ensures.value
+          ∙ ap (λ z. known.steps.x * z % word) (known.wrapping_add.ensures.value
+              ∙ ap (λ z. (z + 2) % word) known.wrapping_mul.ensures.value) in
+    ap (λ z. (known.args.low * z + 1) % 2 ^ (2 ^ ((known.steps.i + 1) % 2 ^ 32))) x
+      ∙ newton-step known.args.low known.steps.x known.steps.i _ known.steps.invariant known.steps-test.is n
+
+pub montgomery-reduce-returns {𝓁} : montgomery-reduce-returns-goal {𝓁}
+montgomery-reduce-returns known =
+    let X = known.args.number.old in
+    let N = known.args.modulus.now in
+    elim known.after-if-top-ne0.branch [
+      | inl way ↦
+        let why : (known.args.top ≢ 0) ⊎ (value N ≤ value X) =
+            elim way.after-if-top-ne0-2.branch [
+              | inl big ↦ inl big.if-top-ne0.is
+              | inr small ↦ inr (grind only (small.is_less.ensures.value, small.if-not-is_less.is))
+            ] in
+        ap value (known.end-number ∙ way.number-is)
+          ∙ reduce-over X way.borrow-subtract.new N known.args.top way.subtract.result known.ranges.number-items
+              way.ranges-returned-number.number-items known.ranges.modulus-items known.requires.0
+              way.subtract.ensures.len known.requires.1 why way.subtract.ensures.value way.subtract.ensures.borrow
+      | inr way ↦
+        reduce-under X known.args.number.new N known.args.top (known.end-number ∙ way.number-is) way.if-top-ne0.is
+          (way.is_less.ensures.value.0 way.if-not-is_less.is)
+    ]
+
+-- ── multiply and r_squared ────────────────────────────────────────────────────────────────────
+
+pub montgomery-multiply-rows-init {𝓁} : montgomery-multiply-rows-init-goal {𝓁}
+montgomery-multiply-rows-init known =
+    let k = length known.args.modulus.now in
+    let zeros : known.vec!from_zero-sum.result ≡ replicate k 0 =
+        known.vec!from_zero-sum.ensures.elements ∙ ap (λ j. replicate j 0) known.len-len.ensures.value in
+    product-begin known.args.left.now known.args.right.now known.args.modulus.now known.vec!from_zero-sum.result k zeros
+      (known.vec!from_zero-sum.ensures.len ∙ known.len-len.ensures.value) known.requires.4
+
+pub montgomery-multiply-rows-preserved {𝓁} : montgomery-multiply-rows-preserved-goal {𝓁}
+montgomery-multiply-rows-preserved known =
+    let n : (known.rows.i + 1) % address_space known.target ≡ suc known.rows.i = grind in
+    product-turn known.args.left.now known.args.right.now known.args.modulus.now known.rows.sum known.borrow-as_mut_slice.new
+      known.as_mut_slice.result.old known.borrow.new known.as_mut_slice.result.new known.rows.i _
+      (length known.args.modulus.now) known.rows.top known.row-top.result known.element-left.value
+      known.wrapping_mul-multiple.result known.rows.invariant known.as_mut_slice.ensures.before
+      known.as_mut_slice.ensures.after known.end-value known.row-top.ensures.len known.row-top.ensures.top
+      known.ranges-left.value known.wrapping_mul-multiple.range known.element-left.is n known.row-top.ensures.value
+
+pub montgomery-multiply-returns {𝓁} : montgomery-multiply-returns-goal {𝓁}
+montgomery-multiply-returns known =
+    product-end known.args.left.now known.args.right.now known.args.modulus.now known.rows.sum known.borrow-as_mut_slice-2.new
+      known.as_mut_slice-2.result.old known.borrow.new known.as_mut_slice-2.result.new known.rows.i
+      (length known.args.modulus.now) known.rows.top known.rows.invariant known.as_mut_slice-2.ensures.before
+      known.as_mut_slice-2.ensures.after known.end-value (grind) known.requires.1 known.reduce.ensures.value
+
+pub montgomery-r_squared-bits-init {𝓁} : montgomery-r_squared-bits-init-goal {𝓁}
+montgomery-r_squared-bits-init known =
+    let n = known.args.modulus.now in
+    let place : known.len-len.result - 1 ≡ length n - 1 = ap (λ k. k - 1) known.len-len.ensures.value in
+    let two : 2 ≤ length n = known.requires.0.0 in
+    (refl, top-limb n (length n - 1) known.element-modulus.value known.ranges.modulus-items (omega only two)
+      known.requires.0.2 (ap (λ k. get_elem? n k) (sym place) ∙ known.element-modulus.is), omega)
+
+pub montgomery-r_squared-doublings-init {𝓁} : montgomery-r_squared-doublings-init-goal {𝓁}
+montgomery-r_squared-doublings-init known =
+    let n = known.args.modulus.now in
+    doublings-begin n known.borrow-deref_mut.new known.vec!from_zero-power.result known.deref_mut.result.old
+      known.deref_mut.result.new known.args.inverse known.element-modulus.value known.bits.bit (known.len-len.result - 1)
+      known.requires.0 known.element-modulus.is (ap (λ k. k - 1) known.len-len.ensures.value) known.bits.invariant.1
+      (known.vec!from_zero-power.ensures.elements ∙ ap (λ j. replicate j 0) known.len-len.ensures.value)
+      (grind) known.end-value (grind)
+
+pub montgomery-r_squared-doublings-preserved {𝓁} : montgomery-r_squared-doublings-preserved-goal {𝓁}
+montgomery-r_squared-doublings-preserved known =
+    let n = known.args.modulus.now in
+    let next : (known.doublings.i + 1) % address_space known.target ≡ suc known.doublings.i = grind in
+    let odd : value n % 2 ≡ 1 = known.requires.0.1 in
+    doublings-turn n known.doublings.power known.borrow-as_mut_slice.new known.as_mut_slice.result.old known.borrow.new
+      known.as_mut_slice.result.new (known.bits.bit * word ^ (length n - 1)) known.doublings.i _ (omega only odd)
+      known.doublings.invariant known.as_mut_slice.ensures.before known.as_mut_slice.ensures.after known.end-value-2
+      known.double.ensures.len known.double.ensures.value next
+
+pub montgomery-r_squared-squarings-init {𝓁} : montgomery-r_squared-squarings-init-goal {𝓁}
+montgomery-r_squared-squarings-init known =
+    let n = known.args.modulus.now in
+    squarings-begin n known.doublings.power known.bits.bit known.bits.spare known.doublings.i known.requires.0.0
+      known.doublings.invariant known.bits.invariant.0 (grind)
+
+pub montgomery-r_squared-squarings-preserved {𝓁} : montgomery-r_squared-squarings-preserved-goal {𝓁}
+montgomery-r_squared-squarings-preserved known =
+    let n = known.args.modulus.now in
+    let next : (known.squarings.j + 1) % 2 ^ 32 ≡ suc known.squarings.j = grind in
+    squarings-turn n known.squarings.power known.multiply-power.result known.as_slice.result.now known.as_slice-2.result.now
+      known.squarings.j _ known.requires.0.1 known.squarings.invariant known.as_slice.ensures.value
+      known.as_slice-2.ensures.value known.multiply-power.ensures.len known.multiply-power.ensures.below
+      known.multiply-power.ensures.value next
+
+pub montgomery-r_squared-returns {𝓁} : montgomery-r_squared-returns-goal {𝓁}
+montgomery-r_squared-returns known =
+    squarings-end known.args.modulus.now known.squarings.power known.squarings.j (grind) known.squarings.invariant.2
+
+-- ── lib.rt ────────────────────────────────────────────────────────────────────────────────────
+
+pub encode-padding-preserved {𝓁} : encode-padding-preserved-goal {𝓁}
+encode-padding-preserved known =
+    let n : (known.padding._i + 1) % address_space known.target ≡ suc known.padding._i = grind in
+    known.push-3.ensures.value ∙ ap (λ l. l ++ [ 255 ]) known.padding.invariant
+      ∙ padded [ 0, 1 ] known.padding._i _ 255 n
+
+pub encode-returns {𝓁} : encode-returns-goal {𝓁}
+encode-returns known =
+    let M = known.args.message.now in
+    let H = known.sha256-digest.result in
+    let count : known.padding._i ≡ known.args.len - 54 = grind in
+    let front = [ 0, 1 ] ++ replicate (known.args.len - 54) 255 ++ [ 0 ] in
+    let whole : known.borrow-extend_from_slice-2.new ≡ front ++ (sha256_prefix ++ H) =
+        equal_appends known.extend_from_slice-2.ensures.value
+          ∙ ap (λ l. l ++ H) (equal_appends known.extend_from_slice.ensures.value)
+          ∙ ap (λ l. l ++ sha256_prefix ++ H) (known.push-4.ensures.value ∙ ap (λ l. l ++ [ 0 ]) known.padding.invariant)
+          ∙ ap (λ k. [ 0, 1 ] ++ replicate k 255 ++ [ 0 ] ++ sha256_prefix ++ H) count
+          ∙ append_assoc front sha256_prefix H in
+    encodes M H known.args.len (known.sha256-digest.ensures.value known.requires.0) known.sha256-digest.range-length
+        known.requires.0 known.requires.1
+      ∙ ap Some (sym whole)
+
+pub montgomery-raise-returns-then-exponent-eq1 {𝓁} : montgomery-raise-returns-then-exponent-eq1-goal {𝓁}
+montgomery-raise-returns-then-exponent-eq1 known b v =
+    raised-once known.args.modulus.now known.args.scaled.now known.to_vec.result b known.args.exponent
+      known.if-exponent-eq1.is
+      (equal_clones known.args.scaled.now known.to_vec.result known.to_vec.ensures.value) v
+
+-- `square` holds the square of `half`, scaled once.
+pub montgomery-raise-returns-then-exponent-eq0 {𝓁} : montgomery-raise-returns-then-exponent-eq0-goal {𝓁}
+montgomery-raise-returns-then-exponent-eq0 known b v =
+    raised-even known.args.modulus.now known.multiply-square.result b known.args.exponent known.if-exponent-eq0.is
+      (raised-square known.args.modulus.now known.raise-half.result known.multiply-square.result known.as_slice.result.now
+        known.as_slice-2.result.now b (known.args.exponent / 2) known.requires.0.1 (known.raise-half.ensures.value b v)
+        known.as_slice.ensures.value known.as_slice-2.ensures.value known.multiply-square.ensures.below
+        known.multiply-square.ensures.value)
+
+pub montgomery-raise-returns {𝓁} : montgomery-raise-returns-goal {𝓁}
+montgomery-raise-returns known b v =
+    let odd : known.args.exponent % 2 ≡ 1 = omega only known.if-exponent-eq0.is in
+    raised-odd known.args.modulus.now known.multiply-square.result known.args.scaled.now known.multiply.result
+      known.as_slice-3.result.now b known.args.exponent known.requires.0.1 odd
+      (raised-square known.args.modulus.now known.raise-half.result known.multiply-square.result known.as_slice.result.now
+        known.as_slice-2.result.now b (known.args.exponent / 2) known.requires.0.1 (known.raise-half.ensures.value b v)
+        known.as_slice.ensures.value known.as_slice-2.ensures.value known.multiply-square.ensures.below
+        known.multiply-square.ensures.value)
+      v known.as_slice-3.ensures.value known.multiply.ensures.below known.multiply.ensures.value
+
+pub montgomery-power-returns {𝓁} : montgomery-power-returns-goal {𝓁}
+montgomery-power-returns known =
+    let n = known.args.modulus.now in
+    let base = known.args.base.now in
+    let odd : value n % 2 ≡ 1 = known.requires.2 in
+    let scaled : value known.as_slice-2.result.now ≡ (word ^ length n * value base) % value n =
+        ap value known.as_slice-2.ensures.value
+          ∙ scales (value n) (length n) (value known.multiply-scaled.result) (value base) (value known.as_slice.result.now)
+              odd known.multiply-scaled.ensures.below known.multiply-scaled.ensures.value
+              (ap value known.as_slice.ensures.value ∙ known.r_squared-squared.ensures.value) in
+    powered n known.multiply-square.result base known.multiply.result known.as_slice-5.result.now known.args.exponent
+      odd known.requires.6
+      (raised-square n known.raise-half.result known.multiply-square.result known.as_slice-3.result.now
+        known.as_slice-4.result.now (value base) (known.args.exponent / 2) odd
+        (known.raise-half.ensures.value (value base) scaled) known.as_slice-3.ensures.value known.as_slice-4.ensures.value
+        known.multiply-square.ensures.below known.multiply-square.ensures.value)
+      known.as_slice-5.ensures.value known.multiply.ensures.below known.multiply.ensures.value
+
+pub montgomery-raise-multiply-square-requires {𝓁} : montgomery-raise-multiply-square-requires-goal {𝓁}
+montgomery-raise-multiply-square-requires known =
+    let n = known.args.modulus.now in
+    let small = known.raise-half.ensures.below in
+    let l = known.as_slice.ensures.value in
+    let r = known.as_slice-2.ensures.value in
+    (known.requires.0, ap length l ∙ known.raise-half.ensures.len, ap length r ∙ known.raise-half.ensures.len,
+      subst (λ x. value x < value n) (sym l) small, subst (λ x. value x < value n) (sym r) small)
+
+pub montgomery-power-multiply-square-requires {𝓁} : montgomery-power-multiply-square-requires-goal {𝓁}
+montgomery-power-multiply-square-requires known =
+    let n = known.args.modulus.now in
+    let small = known.raise-half.ensures.below in
+    let l = known.as_slice-3.ensures.value in
+    let r = known.as_slice-4.ensures.value in
+    let inverse : (get_or n 0 0 * known.negated_inverse-inverse.result + 1) % word ≡ 0 =
+        ap (λ z. (z * known.negated_inverse-inverse.result + 1) % word) (at n 0 known.element-modulus.is)
+          ∙ known.negated_inverse-inverse.ensures.value in
+    ((known.requires.0, known.requires.2, known.requires.3, inverse), ap length l ∙ known.raise-half.ensures.len,
+      ap length r ∙ known.raise-half.ensures.len, subst (λ x. value x < value n) (sym l) small,
+      subst (λ x. value x < value n) (sym r) small)
+
+-- ── row, and what it asks of its caller ───────────────────────────────────────────────────────
+
+pub montgomery-row-limbs-init {𝓁} : montgomery-row-limbs-init-goal {𝓁}
+montgomery-row-limbs-init known =
+    (refl, (λ _ _. refl),
+      row-begin known.args.sum.old known.args.right.now known.args.modulus.now known.args.left known.args.multiple
+        known.element-sum.value known.element-right.value known.element-modulus.value known.carry.result
+        known.carry_of_multiple.result known.element-sum.is known.element-right.is known.element-modulus.is
+        known.requires.4 (known.carry.is ∙ ap (λ z. z / word) known.first.is)
+        (known.carry_of_multiple.is ∙ ap (λ z. z / word) (known.zero.is
+          ∙ ap (λ z. z % word + known.args.multiple * known.element-modulus.value) known.first.is)))
+
+pub montgomery-row-limbs-preserved {𝓁} : montgomery-row-limbs-preserved-goal {𝓁}
+montgomery-row-limbs-preserved known =
+    let n : (known.limbs.i + 1) % address_space known.target ≡ suc known.limbs.i = grind in
+    row-turn known.limbs.sum known.args.sum.old known.args.right.now known.args.modulus.now known.limbs.i _ known.args.left
+      known.args.multiple known.limbs.carry known.limbs.carry_of_multiple known.element-sum-2.value known.element-right-2.value
+      known.element-modulus-2.value known.product.result known.total.result known.limbs.invariant (grind)
+      known.element-sum-2.is known.element-right-2.is known.element-modulus-2.is n known.product.is known.total.is
+
+pub montgomery-row-returns {𝓁} : montgomery-row-returns-goal {𝓁}
+montgomery-row-returns known =
+    let k = length known.args.sum.old in
+    let size : known.len-len.result ≡ k = known.len-len.ensures.value in
+    let some_ : 1 ≤ k = known.requires.0 in
+    let i : suc known.limbs.i ≡ k = omega only (size, some_, known.limbs-test.is, known.limbs.is-between) in
+    let place : known.len-len.result - 1 ≡ known.limbs.i = omega only (size, i) in
+    ap (λ x. word * (value x + known.last.result / word * word ^ k))
+        (known.end-sum ∙ ap (λ j. set known.limbs.sum j (known.last.result % word)) place)
+      ∙ row-end known.limbs.sum known.args.sum.old known.args.right.now known.args.modulus.now known.limbs.i k known.args.left
+          known.args.multiple known.limbs.carry known.limbs.carry_of_multiple known.args.top known.last.result
+          known.limbs.invariant refl i known.requires.1 known.requires.2 known.last.is
+
+pub montgomery-multiply-row-top-requires {𝓁} : montgomery-multiply-row-top-requires-goal {𝓁}
+montgomery-multiply-row-top-requires known =
+    let same = known.as_mut_slice.ensures.before in
+    let modulus = known.requires.0 in
+    let size : length known.as_mut_slice.result.old ≡ length known.args.modulus.now = ap length same ∙ known.rows.invariant.0 in
+    let some_ : 1 ≤ length known.as_mut_slice.result.old = omega only (size, modulus.0) in
+    let first : get_elem? known.as_mut_slice.result.old 0 ≡ Some known.element-value.value = grind in
+    (some_, known.requires.2 ∙ sym size, sym size, known.rows.invariant.1,
+      clearing known.as_mut_slice.result.old known.args.right.now known.args.modulus.now known.element-value.value
+        known.element-left.value known.element-right.value known.args.inverse known.wrapping_mul.result
+        known.wrapping_add-first.result known.wrapping_mul-multiple.result first known.element-right.is modulus.3
+        known.wrapping_mul.ensures.value known.wrapping_add-first.ensures.value known.wrapping_mul-multiple.ensures.value)
+
+-- ── What is left of limbs.rt ──────────────────────────────────────────────────────────────────
+
+pub limbs-from_bytes-returns {𝓁} : limbs-from_bytes-returns-goal {𝓁}
+limbs-from_bytes-returns known =
+    elim known.if-end-gt0.branch [
+      | inl way ↦
+        let whole : way.octets.i ≡ known.words.end = omega only (way.octets.is-between, way.octets-test.is) in
+        ap value way.limbs-is
+          ∙ (words-rest known.args.bytes.now known.words.limbs way.borrow-push-then-end-gt0.new known.words.end way.octets.i
+              way.octets.top known.words.invariant known.words-test.is way.if-end-gt0.is whole way.octets.invariant.0
+              way.push-then-end-gt0.ensures.value).0
+      | inr way ↦
+        ap value way.limbs-is
+          ∙ (words-done known.args.bytes.now known.words.limbs known.words.end known.words.invariant way.if-end-gt0.is).0
+    ]
+
+pub limbs-subtract-returns {𝓁} : limbs-subtract-returns-goal {𝓁}
+limbs-subtract-returns known =
+    let k : length known.args.number.old ≡ length known.args.amount.now = known.requires in
+    let i : known.limbs.i ≡ length known.args.amount.now = grind in
+    let low_all : (xs : List ℕ) → length xs ≡ length known.args.amount.now → low known.limbs.i xs ≡ value xs = λ xs h.
+        ap (λ j. low j xs) (i ∙ sym h) ∙ sym (value-low xs) in
+    ap (λ x. value x + value known.args.amount.now) known.end-number
+      ∙ ap₂ (λ a b. a + b) (sym (low_all known.limbs.number (known.limbs.invariant.0 ∙ k))) (sym (low_all known.args.amount.now refl))
+      ∙ known.limbs.invariant.3
+      ∙ ap₂ (λ a j. a + known.limbs.borrow * word ^ j) (low_all known.args.number.old k) i
+
+-- ── lib.rt ────────────────────────────────────────────────────────────────────────────────────
+
+pub exponent-returns-then-e-eq0-clause-refuses {𝓁} : exponent-returns-then-e-eq0-clause-refuses-goal {𝓁}
+exponent-returns-then-e-eq0-clause-refuses known _ ok =
+    let e = known.args.e.now in
+    elim known.after-if-is_empty-2.branch [
+      | inl early ↦ elim early.after-if-is_empty-3.branch [
+        | inl way ↦ let none : length e ≤ 0 = grind in ok.0 (get_or-eq_default e 0 {n = 0} none)
+        | inr way ↦ too-long e (subst (λ k. 5 < k) way.len.ensures.value way.if-len-gt5.is) ok
+      ]
+      | inr way ↦ ok.0 (at e 0 way.element-e.is ∙ way.if-e-eq0.is)
+    ]
+
+pub verify-returns-then-n-eq0-clause-decides {𝓁} : verify-returns-then-n-eq0-clause-decides-goal {𝓁}
+verify-returns-then-n-eq0-clause-decides known =
+    let n = known.args.n.now in
+    let place = ap (λ j. get_elem? n (j - 1)) (sym known.len-len.ensures.value) in
+    (refused n known.args.e.now known.args.message.now known.args.signature.now
+      (elim known.after-if-n-eq0-2.branch [
+        | inl way ↦ leading-zero n known.args.e.now known.args.message.now known.args.signature.now known.element-n.value
+            known.element-n.is way.if-n-eq0.is
+        | inr way ↦ even-modulus n known.args.e.now known.args.message.now known.args.signature.now way.element-n-2.value
+            (place ∙ way.element-n-2.is) way.if-n-eq0-else-n-eq0.is
+      ])).0
+
+pub verify-returns-then-n-eq0-clause-standard {𝓁} : verify-returns-then-n-eq0-clause-standard-goal {𝓁}
+verify-returns-then-n-eq0-clause-standard known =
+    let n = known.args.n.now in
+    let place = ap (λ j. get_elem? n (j - 1)) (sym known.len-len.ensures.value) in
+    (refused n known.args.e.now known.args.message.now known.args.signature.now
+      (elim known.after-if-n-eq0-2.branch [
+        | inl way ↦ leading-zero n known.args.e.now known.args.message.now known.args.signature.now known.element-n.value
+            known.element-n.is way.if-n-eq0.is
+        | inr way ↦ even-modulus n known.args.e.now known.args.message.now known.args.signature.now way.element-n-2.value
+            (place ∙ way.element-n-2.is) way.if-n-eq0-else-n-eq0.is
+      ])).1
+
+pub verify-power-opened-requires {𝓁} : verify-power-opened-requires-goal {𝓁}
+verify-power-opened-requires known =
+    let n = known.args.n.now in
+    let k : known.len-len.result ≡ length n = known.len-len.ensures.value in
+    let m = known.as_slice-4.ensures.value in
+    let b = known.as_slice-3.ensures.value in
+    let parity : (x : ℕ) → x % 2 ≢ 0 → x % 2 ≡ 1 = λ x h. omega in
+    let facts = key-limbs n known.as_slice-4.result.now known.element-n-2.value (ap value m ∙ known.from_bytes-modulus.ensures.value)
+          (ap length m ∙ known.from_bytes-modulus.ensures.len) (subst (λ j. 256 ≤ j) k known.if-len-lt256.is)
+          (subst (λ j. j ≤ 1024) k known.if-len-gt1024.is) (λ z. known.if-n-eq0.is (sym (at n 0 known.element-n.is) ∙ z))
+          (ap (λ j. get_elem? n (j - 1)) (sym k) ∙ known.element-n-2.is)
+          (parity known.element-n-2.value known.if-n-eq0-else-n-eq0.is) in
+    let power = known.exponent-power.ensures.accepts known.in-Some.field-0 known.in-Some.is in
+    let sizes : length known.as_slice-3.result.now ≡ length known.as_slice-4.result.now =
+        ap length b ∙ known.from_bytes-number.ensures.len
+          ∙ ap (λ j. (j + 7) / 8) (sym known.len.ensures.value ∙ known.if-len-len.is ∙ k)
+          ∙ sym (ap length m ∙ known.from_bytes-modulus.ensures.len) in
+    let less : value known.as_slice-3.result.now < value known.as_slice-4.result.now =
+        subst (λ x. value x < value known.as_slice-4.result.now) (known.as_slice.ensures.value ∙ sym b)
+          (subst (λ x. value known.as_slice.result.now < value x) (known.as_slice-2.ensures.value ∙ sym m)
+            (known.is_less.ensures.value.0 known.if-not-is_less.is)) in
+    (facts.0, facts.1, facts.2, facts.3, sizes, less, ap (λ z. z % 2) power.1 ∙ power.0.1,
+      subst (λ z. 3 ≤ z) (sym power.1) power.0.2)
+
+pub verify-returns-clause-decides {𝓁} : verify-returns-clause-decides-goal {𝓁}
+verify-returns-clause-decides known =
+    let n = known.args.n.now in
+    let e = known.args.e.now in
+    let S = known.args.signature.now in
+    let k : known.len-len.result ≡ length n = known.len-len.ensures.value in
+    let power = known.exponent-power.ensures.accepts known.in-Some.field-0 known.in-Some.is in
+    let number : known.as_slice.result.now ≡ known.from_bytes-number.result = known.as_slice.ensures.value in
+    let less : value known.from_bytes-number.result < value known.from_bytes-modulus.result =
+        subst (λ x. value x < value known.from_bytes-modulus.result) number
+          (subst (λ x. value known.as_slice.result.now < value x) known.as_slice-2.ensures.value
+            (known.is_less.ensures.value.0 known.if-not-is_less.is)) in
+    let not_zero : value known.from_bytes-number.result ≢ 0 = λ z.
+        absurd (true_or_false known.is_zero.result
+          (known.is_zero.ensures.value.1 (ap value known.as_slice-else-not-is_less.ensures.value ∙ z)) known.if-is_zero.is) in
+    let same : (known.is_equal.result ≡ true) ↔ (value known.power-opened.result ≡ value known.from_bytes-wanted.result) =
+        subst (λ x. (known.is_equal.result ≡ true) ↔ (value x ≡ value known.from_bytes-wanted.result)) known.as_slice-6.ensures.value
+          (subst (λ x. (known.is_equal.result ≡ true) ↔ (value known.as_slice-6.result.now ≡ value x)) known.as_slice-7.ensures.value
+            known.is_equal.ensures.value) in
+    (verdict known.is_equal.result n e known.args.message.now S known.encode-encoded.result known.from_bytes-modulus.result
+      known.from_bytes-number.result known.power-opened.result known.from_bytes-wanted.result known.element-n.value
+      known.element-n-2.value known.in-Some.field-0 (subst (λ j. 256 ≤ j) k known.if-len-lt256.is)
+      (subst (λ j. j ≤ 1024) k known.if-len-gt1024.is) (sym known.len.ensures.value ∙ known.if-len-len.is ∙ k)
+      (subst (λ j. j ≤ 2 ^ 61 - 1) known.len-else-len-len.ensures.value known.if-len-gt2305843009213693951.is)
+      known.element-n.is known.if-n-eq0.is (ap (λ j. get_elem? n (j - 1)) (sym k) ∙ known.element-n-2.is)
+      known.if-n-eq0-else-n-eq0.is power.0 power.1 known.from_bytes-modulus.ensures.value
+      known.from_bytes-number.ensures.value less not_zero
+      (known.power-opened.ensures.value
+        ∙ ap₂ (λ b m. value b ^ known.in-Some.field-0 % value m) known.as_slice-3.ensures.value known.as_slice-4.ensures.value)
+      (ap (EMSA_PKCS1_v1_5_ENCODE known.args.message.now) (sym k) ∙ known.encode-encoded.ensures.value)
+      (known.encode-encoded.ensures.len ∙ k) known.encode-encoded.range-facts.1
+      (known.from_bytes-wanted.ensures.value ∙ ap OS2IP known.as_slice-5.ensures.value) same known.ranges.n-items).0
+
+pub verify-returns-clause-standard {𝓁} : verify-returns-clause-standard-goal {𝓁}
+verify-returns-clause-standard known =
+    let n = known.args.n.now in
+    let e = known.args.e.now in
+    let S = known.args.signature.now in
+    let k : known.len-len.result ≡ length n = known.len-len.ensures.value in
+    let power = known.exponent-power.ensures.accepts known.in-Some.field-0 known.in-Some.is in
+    let number : known.as_slice.result.now ≡ known.from_bytes-number.result = known.as_slice.ensures.value in
+    let less : value known.from_bytes-number.result < value known.from_bytes-modulus.result =
+        subst (λ x. value x < value known.from_bytes-modulus.result) number
+          (subst (λ x. value known.as_slice.result.now < value x) known.as_slice-2.ensures.value
+            (known.is_less.ensures.value.0 known.if-not-is_less.is)) in
+    let not_zero : value known.from_bytes-number.result ≢ 0 = λ z.
+        absurd (true_or_false known.is_zero.result
+          (known.is_zero.ensures.value.1 (ap value known.as_slice-else-not-is_less.ensures.value ∙ z)) known.if-is_zero.is) in
+    let same : (known.is_equal.result ≡ true) ↔ (value known.power-opened.result ≡ value known.from_bytes-wanted.result) =
+        subst (λ x. (known.is_equal.result ≡ true) ↔ (value x ≡ value known.from_bytes-wanted.result)) known.as_slice-6.ensures.value
+          (subst (λ x. (known.is_equal.result ≡ true) ↔ (value known.as_slice-6.result.now ≡ value x)) known.as_slice-7.ensures.value
+            known.is_equal.ensures.value) in
+    (verdict known.is_equal.result n e known.args.message.now S known.encode-encoded.result known.from_bytes-modulus.result
+      known.from_bytes-number.result known.power-opened.result known.from_bytes-wanted.result known.element-n.value
+      known.element-n-2.value known.in-Some.field-0 (subst (λ j. 256 ≤ j) k known.if-len-lt256.is)
+      (subst (λ j. j ≤ 1024) k known.if-len-gt1024.is) (sym known.len.ensures.value ∙ known.if-len-len.is ∙ k)
+      (subst (λ j. j ≤ 2 ^ 61 - 1) known.len-else-len-len.ensures.value known.if-len-gt2305843009213693951.is)
+      known.element-n.is known.if-n-eq0.is (ap (λ j. get_elem? n (j - 1)) (sym k) ∙ known.element-n-2.is)
+      known.if-n-eq0-else-n-eq0.is power.0 power.1 known.from_bytes-modulus.ensures.value
+      known.from_bytes-number.ensures.value less not_zero
+      (known.power-opened.ensures.value
+        ∙ ap₂ (λ b m. value b ^ known.in-Some.field-0 % value m) known.as_slice-3.ensures.value known.as_slice-4.ensures.value)
+      (ap (EMSA_PKCS1_v1_5_ENCODE known.args.message.now) (sym k) ∙ known.encode-encoded.ensures.value)
+      (known.encode-encoded.ensures.len ∙ k) known.encode-encoded.range-facts.1
+      (known.from_bytes-wanted.ensures.value ∙ ap OS2IP known.as_slice-5.ensures.value) same known.ranges.n-items).1

@@ -1,0 +1,19 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.crypto_sha256.crate.given use compress-compress-given, stream-bytes-given
+from native.List use length, take
+from RattleGenerated.Prelude use ℕ, ◌*◌, ◌≡◌
+from Rattle.crypto_fips180.specs.Sha256 use bytes_of_words, update_multi
+
+-- The blocks so far.
+abbrev pub compress-compress {𝓁} : compress-compress-given {𝓁, _}
+compress-compress = record {
+  loop-i = λ now. now.s ≡ update_multi now.args.state.old (take (64 * now.i) now.blocks.now);
+}
+
+-- The words so far, as bytes.
+abbrev pub stream-bytes {𝓁} : stream-bytes-given {𝓁, _}
+stream-bytes = record {
+  loop-i = λ now. take (4 * now.i) now.out ≡ bytes_of_words (take now.i now.words);
+}

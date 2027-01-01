@@ -1,0 +1,13 @@
+-- Changed for rattle-crypto, 2026-12-31: the package is named crypto_aead here.
+
+-- `src/error.rt`: the texts of the errors.
+from RattleGenerated.Prelude use ThisTarget
+mod Error {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.crypto_aead.crate.needs {𝓁} as needs
+from Rattle.std.specs.Lemmas.Fmt use weakened
+from std.List use append-nil, append_assoc
+
+pub error-impl-fmt-Display-for-MessageTooLong-fmt-returns :
+    needs.error-impl-fmt-Display-for-MessageTooLong-fmt-returns-goal
+error-impl-fmt-Display-for-MessageTooLong-fmt-returns known =
+    weakened (known.write!write_fmt.ensures.shows (grind)) (grind (append-nil, append_assoc))

@@ -1,0 +1,188 @@
+//! Powers modulo a large odd number, by Montgomery multiplication.
+//!
+//! The modulus has n limbs, and R is 2^64 to that power. How long anything here takes depends on
+//! the values, so it is only for public ones.
+
+use crate::limbs;
+
+ghost { from native.List use get_or };
+
+/// -1 / low, modulo 2^64. Newton's method doubles the correct bits, from one.
+fn negated_inverse(low: u64) -> u64
+    requires { low % 2 ≡ 1 }
+    ensures { (low * result + 1) % specs.word ≡ 0 }
+{
+    let mut x: u64 = 1;
+    'steps: for i in 0u32..6u32 {
+        x = x.wrapping_mul(low.wrapping_mul(x).wrapping_add(2));
+    }
+    x
+}
+
+/// Takes the modulus off `number + top * R` if it fits, which leaves less than the modulus.
+fn reduce(number: &mut [u64], top: u64, modulus: &[u64])
+    requires {
+        (length number.old ≡ length modulus.now)
+        × (specs.value number.old + top * specs.word ^ length modulus.now < 2 * specs.value modulus.now)
+    }
+    ensures len { length number.new ≡ length number.old }
+    ensures value {
+        specs.value number.new
+        ≡ (specs.value number.old + top * specs.word ^ length modulus.now) % specs.value modulus.now
+    }
+{
+    if top != 0 || !limbs::is_less(number, modulus) {
+        limbs::subtract(number, modulus);
+    }
+}
+
+/// Twice `number`.
+fn double(number: &mut [u64], modulus: &[u64])
+    requires {
+        (length number.old ≡ length modulus.now) × (specs.value number.old < specs.value modulus.now)
+    }
+    ensures len { length number.new ≡ length number.old }
+    ensures value { specs.value number.new ≡ (2 * specs.value number.old) % specs.value modulus.now }
+{
+    let mut carry: u64 = 0;
+    'limbs: for i in 0..number.len() {
+        let limb: u64 = number[i];
+        number[i] = limb.wrapping_add(limb).wrapping_add(carry);
+        carry = limb / 0x8000_0000_0000_0000;
+    }
+    reduce(number, carry, modulus);
+}
+
+/// Adds `left * right + multiple * modulus` to `sum + top * R`, and divides by 2^64, which has to
+/// leave no remainder. Gives what is above R.
+fn row(sum: &mut [u64], top: u64, left: u64, right: &[u64], multiple: u64, modulus: &[u64]) -> u64
+    requires {
+        (1 ≤ length sum.old) × (length right.now ≡ length sum.old) × (length modulus.now ≡ length sum.old)
+        × (top ≤ 2)
+        × ((get_or sum.old 0 0 + left * get_or right.now 0 0 + multiple * get_or modulus.now 0 0) % specs.word ≡ 0)
+    }
+    ensures len { length sum.new ≡ length sum.old }
+    ensures value {
+        specs.word * (specs.value sum.new + result * specs.word ^ length sum.old)
+        ≡ specs.value sum.old + top * specs.word ^ length sum.old
+            + left * specs.value right.now + multiple * specs.value modulus.now
+    }
+    ensures top { result ≤ 2 }
+{
+    let len: usize = sum.len();
+    // No step can overflow: (2^64 - 1)^2 + 2 * (2^64 - 1) = 2^128 - 1.
+    let first: u128 = sum[0] as u128 + (left as u128) * (right[0] as u128);
+    let zero: u128 = (first % WORD) + (multiple as u128) * (modulus[0] as u128);
+    let mut carry: u64 = (first / WORD) as u64;
+    let mut carry_of_multiple: u64 = (zero / WORD) as u64;
+    // Each limb is written one place lower than it was read.
+    'limbs: for i in 0..len - 1 {
+        let product: u128 = sum[i + 1] as u128 + (left as u128) * (right[i + 1] as u128) + carry as u128;
+        carry = (product / WORD) as u64;
+        let total: u128 =
+            (product % WORD) + (multiple as u128) * (modulus[i + 1] as u128) + carry_of_multiple as u128;
+        carry_of_multiple = (total / WORD) as u64;
+        sum[i] = (total % WORD) as u64;
+    }
+    let last: u128 = top as u128 + carry as u128 + carry_of_multiple as u128;
+    sum[len - 1] = (last % WORD) as u64;
+    (last / WORD) as u64
+}
+
+const WORD: u128 = 0x1_0000_0000_0000_0000;
+
+/// `left * right / R`, modulo the modulus.
+fn multiply(left: &[u64], right: &[u64], modulus: &[u64], inverse: u64) -> Vec<u64>
+    requires { specs.operands left.now right.now modulus.now inverse }
+    ensures len { length result ≡ length modulus.now }
+    ensures below { specs.value result < specs.value modulus.now }
+    ensures value {
+        (specs.word ^ length modulus.now * specs.value result) % specs.value modulus.now
+        ≡ (specs.value left.now * specs.value right.now) % specs.value modulus.now
+    }
+{
+    let len: usize = modulus.len();
+    let mut sum: Vec<u64> = vec![0u64; len];
+    let mut top: u64 = 0;
+    'rows: for i in 0..len {
+        let first: u64 = sum[0].wrapping_add(left[i].wrapping_mul(right[0]));
+        let multiple: u64 = first.wrapping_mul(inverse);
+        top = row(sum.as_mut_slice(), top, left[i], right, multiple, modulus);
+    }
+    reduce(sum.as_mut_slice(), top, modulus);
+    sum
+}
+
+/// R * R, modulo the modulus.
+fn r_squared(modulus: &[u64], inverse: u64) -> Vec<u64>
+    requires { specs.a_modulus modulus.now inverse × (length modulus.now ≤ 2 ^ 32) }
+    ensures len { length result ≡ length modulus.now }
+    ensures value {
+        specs.value result
+        ≡ (specs.word ^ length modulus.now * specs.word ^ length modulus.now) % specs.value modulus.now
+    }
+{
+    let len: usize = modulus.len();
+    // The power of two just below the modulus, doubled until it is R.
+    let highest: u64 = modulus[len - 1];
+    let mut bit: u64 = 1;
+    let mut spare: usize = 64;
+    'bits: while bit <= highest / 2 {
+        bit = bit * 2;
+        spare -= 1;
+    }
+    let mut power: Vec<u64> = vec![0u64; len];
+    power[len - 1] = bit;
+    // Then until it is R * 2^n, which six squarings make R * 2^(64 n).
+    'doublings: for i in 0..spare + len {
+        double(power.as_mut_slice(), modulus);
+    }
+    'squarings: for j in 0u32..6u32 {
+        power = multiply(power.as_slice(), power.as_slice(), modulus, inverse);
+    }
+    power
+}
+
+/// R * b^exponent, modulo the modulus, where `scaled` is R * b. The exponent is above zero.
+fn raise(scaled: &[u64], exponent: u64, modulus: &[u64], inverse: u64) -> Vec<u64>
+    requires {
+        specs.a_modulus modulus.now inverse × (1 ≤ exponent)
+        × (length scaled.now ≡ length modulus.now) × (specs.value scaled.now < specs.value modulus.now)
+    }
+    ensures len { length result ≡ length modulus.now }
+    ensures below { specs.value result < specs.value modulus.now }
+    ensures value {
+        (b : ℕ) → specs.value scaled.now ≡ (specs.word ^ length modulus.now * b) % specs.value modulus.now
+            → specs.value result ≡ (specs.word ^ length modulus.now * b ^ exponent) % specs.value modulus.now
+    }
+{
+    if exponent == 1 {
+        return scaled.to_vec();
+    }
+    let half = raise(scaled, exponent / 2, modulus, inverse);
+    let square = multiply(half.as_slice(), half.as_slice(), modulus, inverse);
+    if exponent % 2 == 0 {
+        return square;
+    }
+    multiply(square.as_slice(), scaled, modulus, inverse)
+}
+
+/// `base` to an odd `exponent` above one, modulo an odd modulus.
+pub(crate) fn power(base: &[u64], exponent: u64, modulus: &[u64]) -> Vec<u64>
+    requires {
+        (2 ≤ length modulus.now) × (length modulus.now ≤ 2 ^ 32) × (specs.value modulus.now % 2 ≡ 1)
+        × (specs.word ^ (length modulus.now - 1) ≤ specs.value modulus.now)
+        × (length base.now ≡ length modulus.now) × (specs.value base.now < specs.value modulus.now)
+        × (exponent % 2 ≡ 1) × (3 ≤ exponent)
+    }
+    ensures len { length result ≡ length modulus.now }
+    ensures value { specs.value result ≡ specs.value base.now ^ exponent % specs.value modulus.now }
+{
+    let inverse = negated_inverse(modulus[0]);
+    let squared = r_squared(modulus, inverse);
+    let scaled = multiply(base, squared.as_slice(), modulus, inverse);
+    let half = raise(scaled.as_slice(), exponent / 2, modulus, inverse);
+    let square = multiply(half.as_slice(), half.as_slice(), modulus, inverse);
+    // The last factor, which the lowest bit asks for, isn't scaled, and so takes R away.
+    multiply(square.as_slice(), base, modulus, inverse)
+}

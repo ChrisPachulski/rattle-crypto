@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+
+pub mod Words
+pub mod Encoding
+pub mod Decoding
+pub mod Last
+
+pub ruleset default_tactic = (auto)

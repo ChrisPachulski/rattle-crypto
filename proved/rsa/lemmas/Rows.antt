@@ -1,0 +1,60 @@
+-- One step of Montgomery's method on numbers.
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Nat use mul-le-mul, mul-le-mul_left, mul-le-mul_right, mul-lt-mul_of_pos_left, lt_of_mul-lt-mul_left, pow-suc
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from Rattle.crypto_rsa.specs.Limbs use word
+from Rattle.crypto_rsa.specs.Lemmas.Modular use mul-cong
+
+-- Within a row: limb j + 1 is read and limb j written. P is 2^(64 j), and the two carries count
+-- 2^(64 (j + 1)).
+pub in_row : (P S O R N l m s r n c c' : ℕ) →
+    word * S + (c + c') * (P * word) ≡ O + l * R + m * N →
+    let product = s + l * r + c in
+    let total = product % word + m * n + c' in
+    word * (S + total % word * P) + (product / word + total / word) * (P * word * word)
+    ≡ (O + s * (P * word)) + l * (R + r * (P * word)) + m * (N + n * (P * word))
+in_row P S O R N l m s r n c c' before =
+    let product = s + l * r + c in
+    let rest = product % word in
+    let total = rest + m * n + c' in
+    let Q = P * word in
+    let e1 : s + l * r + c ≡ word * (product / word) + rest = omega in
+    let e2 : rest + m * n + c' ≡ word * (total / word) + total % word = omega in
+    combine P S O R N l m s r n c c' rest (product / word) (total / word) (total % word) before e1 e2
+  where
+    combine : (P S O R N l m s r n c c' p0 c1 c2 t : ℕ) →
+        word * S + (c + c') * (P * word) ≡ O + l * R + m * N →
+        s + l * r + c ≡ word * c1 + p0 →
+        p0 + m * n + c' ≡ word * c2 + t →
+        word * (S + t * P) + (c1 + c2) * (P * word * word)
+        ≡ (O + s * (P * word)) + l * (R + r * (P * word)) + m * (N + n * (P * word))
+    combine P S O R N l m s r n c c' p0 c1 c2 t before e1 e2 =
+        omega only (before, ap (λ z. z * (P * word)) e1, ap (λ z. z * (P * word)) e2)
+
+-- No product in a row overflows, and a carry is a limb.
+pub fits : (s l r c : ℕ) → s < word → l < word → r < word → c < word → s + l * r + c < word * word
+fits s l r c hs hl hr hc =
+    let p : l * r ≤ (word - 1) * (word - 1) = mul-le-mul {n₁ = l} {m₁ = r} {n₂ = word - 1} {m₂ = word - 1} omega omega in
+    omega only (p, hs, hc)
+
+-- After a row, the sum stays below right + modulus, and is left[..i + 1] * right, divided by
+-- 2^(64 (i + 1)), modulo the modulus.
+pub row-bound : (A A' l m R N : ℕ) → l < word → m < word → word * A' ≡ A + l * R + m * N →
+    A < R + N → A' < R + N
+row-bound A A' l m R N hl hm e below =
+    let a : suc l * R ≤ word * R = mul-le-mul_right R hl in
+    let b : suc m * N ≤ word * N = mul-le-mul_right N hm in
+    lt_of_mul-lt-mul_left word (omega only (a, b, e, below))
+
+pub row-value : (A A' l m R N P L : ℕ) → word * A' ≡ A + l * R + m * N →
+    (P * A) % N ≡ (L * R) % N → (P * word * A') % N ≡ ((L + l * P) * R) % N
+row-value A A' l m R N P L e before =
+    let grown : P * word * A' ≡ (P * A + P * l * R) + N * (P * m) =
+        let g = ap (λ z. P * z) e in omega only g in
+    ap (λ z. z % N) grown
+      ∙ native.Nat.add-mul-mod_self_left (P * A + P * l * R) N (P * m)
+      ∙ sym (native.Nat.mod-add-mod (P * A) N (P * l * R))
+      ∙ ap (λ z. (z + P * l * R) % N) before
+      ∙ native.Nat.mod-add-mod (L * R) N (P * l * R)
+      ∙ ap (λ z. z % N) (omega)

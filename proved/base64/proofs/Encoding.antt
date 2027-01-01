@@ -1,0 +1,158 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Encoding ⦃this_target : ThisTarget⦄ where
+
+-- The encoder writes `specs.encode`.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+use Rattle.crypto_base64.crate.needs as needs
+from Rattle.crypto_base64.specs.Words use ONES, big_endian, of_be, spread, symbols_raw
+from Rattle.crypto_base64.specs.Rfc4648 use encode, quad
+from Rattle.crypto_base64.specs.Lemmas.Exact use encode-ascii
+from Rattle.crypto_base64.specs.Lemmas.Groups use chars, chars-of
+from Rattle.crypto_base64.specs.Lemmas.Steps use encode-rest
+from Rattle.crypto_base64.specs.Lemmas.Ends use drop1, drop2, drop3, drop4-all, drop5, none-left, one-of-quad, two-of-quad
+from Rattle.crypto_base64.specs.Lemmas.Turns use encoded-more, piece, six-from
+
+pub encode_six-returns {𝓁} : needs.encode_six-returns-goal {𝓁}
+encode_six-returns known =
+    let e = known.ends_to-up_63.ensures.value in
+    let w = known.symbols.ensures.value
+          ∙ (λ i. symbols_raw (e.0 i) (e.1 i) (known.spread.ensures.value i))
+          ∙ ap (λ t. symbols_raw (cond known.args.url 49 3 * ONES) (cond known.args.url 13 15 * ONES) (spread t)) known.from_be_bytes-word.ensures.value.0 in
+    let r = known.ranges in
+    known.to_be_bytes.ensures.value
+      ∙ (ap (big_endian 8) w ∙ chars-of known.args.url _ _ _ _ _ _ 0 0 r.a r.b r.c r.d r.e r.f omega omega)
+
+pub encode-blocks-init {𝓁} : needs.encode-blocks-init-goal {𝓁}
+encode-blocks-init known = (omega, refl, sym (append-nil _))
+
+pub encode-blocks-preserved {𝓁} : needs.encode-blocks-preserved-goal {𝓁}
+encode-blocks-preserved known =
+    let inv = known.blocks.invariant in
+    let i = known.blocks.i in
+    let l = known.args.input.now in
+    let n : known.len-n.result ≡ length l = known.len-n.ensures.value in
+    let test : 194 ≤ known.len-n.result - i = known.blocks-test.is in
+    let text = piece known.args.url l known.index.result.now known.encode_words-text.result known.index-2.result.now i 32
+          known.index-2.ensures.value known.encode_words-text.ensures.value known.index.ensures.value in
+    ( omega (known.i.is, test), omega (known.i.is, inv.1)
+    , encoded-more known.args.url l _ _ _ _ i known.i.result 192 inv.1 (omega (n, inv.0)) known.i.is inv.2
+        (equal_appends known.extend_from_slice.ensures.value) text )
+
+pub encode-rest-preserved {𝓁} : needs.encode-rest-preserved-goal {𝓁}
+encode-rest-preserved known =
+    let inv = known.rest.invariant in
+    let i = known.rest.i in
+    let l = known.args.input.now in
+    let n : known.len-n.result ≡ length l = known.len-n.ensures.value in
+    let test : 8 ≤ known.len-n.result - i = known.rest-test.is in
+    let c = known.count.result in
+    let few : 6 * c + 2 ≤ known.len-n.result - i = omega (known.count.is, test) in
+    let text = piece known.args.url l known.index-3.result.now known.encode_words-text-2.result known.index-4.result.now i c
+          known.index-4.ensures.value known.encode_words-text-2.ensures.value known.index-3.ensures.value in
+    ( omega (known.i.is, few), omega (known.i.is, inv.1), omega (known.i.is, inv.2)
+    , encoded-more known.args.url l _ _ _ _ i known.i.result (6 * c) inv.1 (omega (n, inv.0)) known.i.is inv.3
+        (equal_appends known.extend_from_slice-2.ensures.value) text )
+
+pub encode-words-preserved {𝓁} : needs.encode-words-preserved-goal {𝓁}
+encode-words-preserved known =
+    let inv = known.words.invariant in
+    let i = known.words.i in
+    let l = known.args.input.now in
+    let n : known.len-n.result ≡ length l = known.len-n.ensures.value in
+    let test : 6 ≤ known.len-n.result - i = known.words-test.is in
+    let url = known.args.url in
+    let six = six-from l i _ _ _ _ _ _ known.element-input.is known.element-input-2.is known.element-input-3.is
+          known.element-input-4.is known.element-input-5.is known.element-input-6.is in
+    let text = known.encode_six-text.ensures.value
+          ∙ (ap (λ t. quad url known.element-input.value known.element-input-2.value known.element-input-3.value ++ t)
+                (sym (append-nil (quad url known.element-input-4.value known.element-input-5.value known.element-input-6.value))) ∙ sym (ap (encode url false) six)) in
+    ( omega (known.i.is, test), omega (known.i.is, inv.1)
+    , encoded-more url l _ _ _ _ i known.i.result 6 inv.1 (omega (n, inv.0)) known.i.is inv.2
+        (equal_appends known.extend_from_slice-3.ensures.value) text )
+
+pub encode-returns {𝓁} : needs.encode-returns-goal {𝓁}
+encode-returns known =
+    let inv = known.words.invariant in
+    let i = known.words.i in
+    let l = known.args.input.now in
+    let url = known.args.url in
+    let pad = known.args.pad in
+    let n : known.len-n.result ≡ length l = known.len-n.ensures.value in
+    known.encode_last.ensures.value
+      ∙ (ap (λ t. t ++ encode url pad (drop i l)) inv.2
+      ∙ (append_assoc known.args.out.old (encode url false (take i l)) (encode url pad (drop i l))
+      ∙ ap (λ t. known.args.out.old ++ t) (sym (encode-rest url pad l i inv.1 (omega (n, inv.0))))))
+
+pub encode-returns-clause-ascii {𝓁} : needs.encode-returns-clause-ascii-goal {𝓁}
+encode-returns-clause-ascii known = encode-ascii known.args.url known.args.pad known.args.input.now known.ranges.input-items
+
+pub encode_one-returns {𝓁} : needs.encode_one-returns-goal {𝓁}
+encode_one-returns known =
+    known.put.ensures.value
+      ∙ ap (λ t. known.args.out.old ++ (t ++ cond known.args.pad [ 61, 61 ] []))
+          (known.index.ensures.value ∙ (ap (take 2) known.encode_six-text.ensures.value
+            ∙ one-of-quad known.args.url known.args.a (quad known.args.url 0 0 0)))
+
+pub encode_two-returns {𝓁} : needs.encode_two-returns-goal {𝓁}
+encode_two-returns known =
+    known.put.ensures.value
+      ∙ ap (λ t. known.args.out.old ++ (t ++ cond known.args.pad [ 61 ] []))
+          (known.index.ensures.value ∙ (ap (take 3) known.encode_six-text.ensures.value
+            ∙ two-of-quad known.args.url known.args.a known.args.b (quad known.args.url 0 0 0)))
+
+pub encode_three-returns {𝓁} : needs.encode_three-returns-goal {𝓁}
+encode_three-returns known =
+    known.put.ensures.value
+      ∙ ap (λ t. known.args.out.old ++ t)
+          (append-nil _ ∙ (known.index.ensures.value ∙ ap (take 4) known.encode_six-text.ensures.value))
+
+pub encode_four-returns {𝓁} : needs.encode_four-returns-goal {𝓁}
+encode_four-returns known =
+    let a = known.args in
+    let q = quad a.url a.a a.b a.c in
+    known.put.ensures.value
+      ∙ ap (λ t. a.out.old ++ (t ++ cond a.pad [ 61, 61 ] []))
+          (known.index.ensures.value ∙ (ap (take 6) known.encode_six-text.ensures.value
+            ∙ ap (λ t. q ++ t) (one-of-quad a.url a.d [])))
+
+pub encode_five-returns {𝓁} : needs.encode_five-returns-goal {𝓁}
+encode_five-returns known =
+    let a = known.args in
+    let q = quad a.url a.a a.b a.c in
+    known.put.ensures.value
+      ∙ ap (λ t. a.out.old ++ (t ++ cond a.pad [ 61 ] []))
+          (known.index.ensures.value ∙ (ap (take 7) known.encode_six-text.ensures.value
+            ∙ ap (λ t. q ++ t) (two-of-quad a.url a.d a.e [])))
+
+pub put-returns {𝓁} : needs.put-returns-goal {𝓁}
+put-returns known =
+    let old = known.args.out.old in
+    let text = known.args.text.now in
+    let first = equal_appends known.extend_from_slice.ensures.value in
+    elim known.if-pad.branch [
+      inl way ↦
+        (let second = way.push.ensures.value ∙ (ap (λ t. t ++ [ 61 ]) first ∙ append_assoc old text [ 61 ]) in
+         elim way.if-two.branch [
+           inl both ↦
+             both.push-then-two.ensures.value
+               ∙ (ap (λ t. t ++ [ 61 ]) second
+               ∙ (append_assoc old (text ++ [ 61 ]) [ 61 ]
+               ∙ ap (λ t. old ++ t) (append_assoc text [ 61 ] [ 61 ]
+               ∙ (λ i. text ++ cond (sym way.if-pad.is i) (cond (sym both.if-two.is i) [ 61, 61 ] [ 61 ]) []))))
+         | inr single ↦
+             single.end-out ∙ (second
+               ∙ (λ i. old ++ (text ++ cond (sym way.if-pad.is i) (cond (sym single.if-two.is i) [ 61, 61 ] [ 61 ]) [])))
+         ])
+    | inr way ↦
+        way.end-out ∙ (first ∙ ap (λ t. old ++ t) (sym (append-nil text)
+          ∙ (λ i. text ++ cond (sym way.if-pad.is i) (cond known.args.two [ 61, 61 ] [ 61 ]) [])))
+    ]

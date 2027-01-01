@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# BLAKE2s without a key, proved to compute //proved/rfc7693.
+rattle_library(
+    name = "crypto_blake2s",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//proved/rfc7693:crypto_rfc7693",
+        "@rattle//library/std",
+    ],
+)

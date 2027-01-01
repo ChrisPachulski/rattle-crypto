@@ -1,0 +1,28 @@
+// Made by tools/make_twin.py from proved/aead/src/lib.rt: change that file, not this one.
+// Changed for rattle-crypto, 2027-01-01: for key stream in vectors.
+
+//! Authenticated encryption with associated data: ChaCha20-Poly1305 of RFC 8439, and AES-128-GCM and AES-256-GCM
+//! of NIST SP 800-38D.
+//!
+//! Each is a keyed state that implements `Aead`: `seal` answers the ciphertext and its tag, and `open` the
+//! plaintext, or an `OpenError` for whatever `seal` did not make. No branch and no index depends on a key, a
+//! plaintext, or a tag, no input aborts, and no function does IO: the caller brings the nonce, and never the same
+//! one twice under one key.
+
+mod aead;
+mod aes;
+mod chacha20;
+mod chacha20_poly1305;
+mod construction;
+mod error;
+mod gcm;
+mod ghash;
+mod lanes;
+mod poly1305;
+mod wide;
+mod words;
+
+pub use aead::{Aead, NONCE_LEN, TAG_LEN};
+pub use chacha20_poly1305::ChaCha20Poly1305;
+pub use error::{MessageTooLong, OpenError};
+pub use gcm::{Aes128Gcm, Aes256Gcm};

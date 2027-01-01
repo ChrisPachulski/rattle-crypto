@@ -3,6 +3,8 @@
 use std::hint::black_box;
 use std::ops::{BitAnd, BitOr, Not};
 
+use rattle_crypto_core::ct;
+
 /// A bool that is computed without branches: 0 or 1.
 #[derive(Debug, Clone, Copy)]
 pub struct Choice(u8);
@@ -61,17 +63,9 @@ impl ConstantTimeEq for [u8] {
     }
 }
 
+/// `proved/ct` compares, and reads every byte.
 pub(crate) fn equal(left: &[u8], right: &[u8]) -> Choice {
-    if left.len() != right.len() {
-        return Choice(0);
-    }
-    let mut different: u8 = 0;
-    for (a, b) in left.iter().zip(right.iter()) {
-        different |= *a ^ *b;
-    }
-    // 0 - 1 borrows into bit 8, and 1..=255 minus 1 does not.
-    let borrowed = u32::from(black_box(different)).wrapping_sub(1) >> 8;
-    Choice(black_box((borrowed & 1) as u8))
+    Choice(black_box(ct::eq(left, right)))
 }
 
 #[cfg(test)]

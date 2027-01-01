@@ -1,22 +1,11 @@
-//! Hex digits, computed rather than looked up.
+//! Hex digits, which `proved/ids` writes.
 
-/// The digit of the low four bits of `nibble`; `letter` is `b'a'` or `b'A'`.
-fn digit(nibble: u8, letter: u8) -> u8 {
-    let n = nibble & 15;
-    // 1 for ten and above, 0 below.
-    let high = n.wrapping_add(6) >> 4;
-    n.wrapping_add(b'0')
-        .wrapping_add(high.wrapping_mul(letter.wrapping_sub(b'0' + 10)))
-}
+use rattle_crypto_core::ids::hex;
 
-/// Writes `bytes` as hex over the start of `out`, two digits a byte.
+/// Writes `bytes` as hex over the start of `out`, two digits a byte. `letter` is `b'a'` or `b'A'`.
 pub(crate) fn write_hex(bytes: &[u8], letter: u8, out: &mut [u8]) {
-    let mut at: usize = 0;
-    for &b in bytes {
-        out[at] = digit(b >> 4, letter);
-        out[at + 1] = digit(b, letter);
-        at += 2;
-    }
+    let fits = hex::write_hex(bytes, letter == b'A', out);
+    debug_assert!(fits, "two digits for each byte");
 }
 
 #[cfg(test)]

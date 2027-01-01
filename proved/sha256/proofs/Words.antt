@@ -1,0 +1,12 @@
+-- An element that the code reads is the definition's `get_or`.
+
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use Option, Some
+from native.List use get_elem?, get_elem?-eq-get_or, get_or
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from std.List use List
+from std.Path use ◌≡◌
+
+-- What `xs[i]` read is `get_or xs i 0`.
+pub get-of : (l : List ℕ) (i v : ℕ) → get_elem? l i ≡ Some v → get_or l i 0 ≡ v
+get-of l i v e = cc (e, get_elem?-eq-get_or l 0 (at_bound l i e))

@@ -1,0 +1,273 @@
+-- `spread` and `close_gaps` of specs/Words.antt move the bits of six bytes to eight 6-bit values
+-- and back, in three steps that each halve or double the lanes.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.Bits use bit_and-le_right, bit_and-mod-two-pow, bit_and-eq-zero, bit_and-zero, bit_and_comm, bit_laws, bit_or-eq-add, bit_or-lt-two-pow, two-pow-pos
+from native.Nat use pow-zero
+from std.Path use ap, subst, ◌∙◌
+from std.Path use sym as flip
+from Rattle.crypto_base64.specs.Words use close_gaps, spread
+from Rattle.crypto_base64.specs.Lemmas.Lanes use
+    Below, Under, both, lanes, lanes-and, lanes-ext, lanes-or, lanes-scale, mod-small
+
+-- ---- Masks and shifts on lanes of w bits
+
+lanes-lt-wide : (w n : ℕ) (f : ℕ → ℕ) → Under n (2 ^ w) f → (l : List ℕ) → Below n l
+    → lanes w f l < (2 ^ w) ^ length l
+lanes-lt-wide w n f h [] _ = let one : (2 ^ w) ^ 0 ≡ 1 = pow-zero (2 ^ w) in omega one
+lanes-lt-wide w n f h (c ∷ r) (hc, hs) =
+    let one : f c < 2 ^ w = h c hc in
+    let more : lanes w f r < (2 ^ w) ^ length r = lanes-lt-wide w n f h r hs in
+    grind
+
+mask-under : (w n m : ℕ) → m < 2 ^ w → (f : ℕ → ℕ) → Under n (2 ^ w) (λ t. bit_and (f t) m)
+mask-under w n m h f t _ = let le : bit_and (f t) m ≤ m = bit_and-le_right (f t) m in omega
+
+masked : (w n m : ℕ) (l : List ℕ) → Below n l → m < 2 ^ w → (f : ℕ → ℕ) → Under n (2 ^ w) f
+    → (M : ℕ) → M ≡ lanes w (λ _. m) l → bit_and (lanes w f l) M ≡ lanes w (λ t. bit_and (f t) m) l
+masked w n m l b h f hf M q = ap (λ z. bit_and (lanes w f l) z) q ∙ lanes-and w n f (λ _. m) hf (λ _ _. h) l b
+
+raised : (w n k : ℕ) (l : List ℕ) → Below n l → (f : ℕ → ℕ) → Under n (2 ^ w) (λ t. f t * 2 ^ k)
+    → (2 ^ w) ^ length l ≤ 2 ^ 64 → lanes w f l * 2 ^ k % 2 ^ 64 ≡ lanes w (λ t. f t * 2 ^ k) l
+raised w n k l b f h fit =
+    let p : lanes w f l * 2 ^ k ≡ lanes w (λ t. f t * 2 ^ k) l =
+          (let c : lanes w f l * 2 ^ k ≡ 2 ^ k * lanes w f l = omega in c)
+            ∙ (lanes-scale w (2 ^ k) f l ∙ lanes-ext w n (λ t. 2 ^ k * f t) (λ t. f t * 2 ^ k) (λ t _. omega) l b) in
+    let lt : lanes w (λ t. f t * 2 ^ k) l < (2 ^ w) ^ length l = lanes-lt-wide w n (λ t. f t * 2 ^ k) h l b in
+    ap (λ z. z % 2 ^ 64) p ∙ mod-small _ _ omega
+
+div-times : (m a : ℕ) → 0 < m → m * a / m ≡ a
+div-times m a h = grind
+
+lowered : (w n d : ℕ) (l : List ℕ) → Below n l → 0 < d → (f : ℕ → ℕ) → ((t : ℕ) → f t % d ≡ 0)
+    → lanes w f l / d ≡ lanes w (λ t. f t / d) l
+lowered w n d l b h f z =
+    ap (λ q. q / d)
+      (lanes-ext w n f (λ t. d * (f t / d)) (λ t _. let e : f t % d ≡ 0 = z t in grind) l b
+        ∙ flip (lanes-scale w d (λ t. f t / d) l))
+      ∙ div-times d _ h
+
+clear : (k m : ℕ) → m % 2 ^ k ≡ 0 → (t : ℕ) → bit_and t m % 2 ^ k ≡ 0
+clear k m h t = bit_and-mod-two-pow k t m ∙ (ap (λ z. bit_and (t % 2 ^ k) z) h ∙ bit_and-zero _)
+
+-- ---- One lane
+
+-- Numbers without a common digit.
+high-low : (k a b : ℕ) → a % 2 ^ k ≡ 0 → b < 2 ^ k → bit_or a b ≡ a + b
+high-low k a b ha hb = bit_or-eq-add a b (bit_and-eq-zero k a b ha hb)
+
+low-high : (k a b : ℕ) → a < 2 ^ k → b % 2 ^ k ≡ 0 → bit_or a b ≡ a + b
+low-high k a b ha hb = bit_or-eq-add a b (bit_and_comm a b ∙ bit_and-eq-zero k b a hb ha)
+
+split24 : (t : ℕ) → t < 2 ^ 48
+    → bit_or (bit_and (t * 2 ^ 8) 0x00ffffff00000000) (bit_and t 0x0000000000ffffff) ≡ t % 2 ^ 24 + 2 ^ 32 * (t / 2 ^ 24)
+split24 t h = let e = high-low 32 (bit_and (t * 2 ^ 8) 0x00ffffff00000000) (bit_and t 0x0000000000ffffff) (grind bit_laws) (grind bit_laws) in grind (bit_laws, e)
+
+split12 : (t : ℕ) → t < 2 ^ 24
+    → bit_or (bit_and (t * 2 ^ 4) 0x0fff0000) (bit_and t 0x00000fff) ≡ t % 2 ^ 12 + 2 ^ 16 * (t / 2 ^ 12)
+split12 t h = let e = high-low 16 (bit_and (t * 2 ^ 4) 0x0fff0000) (bit_and t 0x00000fff) (grind bit_laws) (grind bit_laws) in grind (bit_laws, e)
+
+split6 : (t : ℕ) → t < 2 ^ 12
+    → bit_or (bit_and (t * 2 ^ 2) 0x3f00) (bit_and t 0x003f) ≡ t % 2 ^ 6 + 2 ^ 8 * (t / 2 ^ 6)
+split6 t h = let e = high-low 8 (bit_and (t * 2 ^ 2) 0x3f00) (bit_and t 0x003f) (grind bit_laws) (grind bit_laws) in grind (bit_laws, e)
+
+merge6 : (a b : ℕ) → a < 2 ^ 6 → b < 2 ^ 6
+    → bit_or (bit_and (a + 2 ^ 8 * b) 0x003f * 2 ^ 6) (bit_and (a + 2 ^ 8 * b) 0x3f00 / 2 ^ 8) ≡ a * 2 ^ 6 + b
+merge6 a b ha hb = grind bit_laws
+
+merge12 : (a b : ℕ) → a < 2 ^ 12 → b < 2 ^ 12
+    → bit_or (bit_and (a + 2 ^ 16 * b) 0x00000fff * 2 ^ 12) (bit_and (a + 2 ^ 16 * b) 0x0fff0000 / 2 ^ 16) ≡ a * 2 ^ 12 + b
+merge12 a b ha hb = grind bit_laws
+
+-- Three bytes, the first one highest, in the other order.
+turned : (a b c : ℕ) → a < 256 → b < 256 → c < 256
+    → (let t = a * 2 ^ 16 + b * 2 ^ 8 + c in
+       bit_or (bit_or (bit_and t 0x00ff0000 / 2 ^ 16) (bit_and t 0x0000ff00)) (bit_and t 0x000000ff * 2 ^ 16)
+       ≡ a + 2 ^ 8 * b + 2 ^ 16 * c)
+turned a b c ha hb hc =
+    let t = a * 2 ^ 16 + b * 2 ^ 8 + c in
+    let p1 : bit_and t 0x00ff0000 / 2 ^ 16 ≡ a = grind bit_laws in
+    let p2 : bit_and t 0x0000ff00 ≡ 2 ^ 8 * b = grind bit_laws in
+    let p3 : bit_and t 0x000000ff * 2 ^ 16 ≡ 2 ^ 16 * c = grind bit_laws in
+    let inner : bit_or (bit_and t 0x00ff0000 / 2 ^ 16) (bit_and t 0x0000ff00) ≡ a + 2 ^ 8 * b =
+          (λ i. bit_or (p1 i) (p2 i)) ∙ low-high 8 a (2 ^ 8 * b) ha omega in
+    (λ i. bit_or (inner i) (p3 i)) ∙ low-high 16 (a + 2 ^ 8 * b) (2 ^ 16 * c) omega omega
+
+merge24 : (a b : ℕ) → a < 2 ^ 24 → b < 2 ^ 24
+    → bit_or (bit_and (a + 2 ^ 32 * b) 0x0000000000ffffff) (bit_and (a + 2 ^ 32 * b) 0x00ffffff00000000 / 2 ^ 8) ≡ a + 2 ^ 24 * b
+merge24 a b ha hb =
+    let e = low-high 24 (bit_and (a + 2 ^ 32 * b) 0x0000000000ffffff) (bit_and (a + 2 ^ 32 * b) 0x00ffffff00000000 / 2 ^ 8)
+          (grind bit_laws) (grind bit_laws) in
+    grind (bit_laws, e)
+
+-- ---- Six bytes to eight values
+
+both-or : {a b c d : ℕ} → a ≡ c → b ≡ d → bit_or a b ≡ bit_or c d
+both-or p q = λ i. bit_or (p i) (q i)
+
+-- One step of `spread`: in each lane, the upper part moves up by k bits.
+raise-step : (w n k m1 m2 : ℕ) (l : List ℕ) → Below n l → n * 2 ^ k ≤ 2 ^ w → n ≤ 2 ^ w → m1 < 2 ^ w → m2 < 2 ^ w
+    → (2 ^ w) ^ length l ≤ 2 ^ 64 → (M1 M2 : ℕ) → M1 ≡ lanes w (λ _. m1) l → M2 ≡ lanes w (λ _. m2) l
+    → (g : ℕ → ℕ) → ((t : ℕ) → t < n → bit_or (bit_and (t * 2 ^ k) m1) (bit_and t m2) ≡ g t)
+    → (x : ℕ) → x ≡ lanes w (λ t. t) l
+    → bit_or (bit_and (x * 2 ^ k % 2 ^ 64) M1) (bit_and x M2) ≡ lanes w g l
+raise-step w n k m1 m2 l b hn hw h1 h2 fit M1 M2 q1 q2 g same x p =
+    let up : Under n (2 ^ w) (λ t. t * 2 ^ k) = λ t ht. grind in
+    let id-under : Under n (2 ^ w) (λ t. t) = λ t ht. omega in
+    let left : bit_and (x * 2 ^ k % 2 ^ 64) M1 ≡ lanes w (λ t. bit_and (t * 2 ^ k) m1) l =
+          ap (λ z. bit_and (z * 2 ^ k % 2 ^ 64) M1) p
+            ∙ (ap (λ z. bit_and z M1) (raised w n k l b (λ t. t) up fit)
+            ∙ masked w n m1 l b h1 (λ t. t * 2 ^ k) up M1 q1) in
+    let right : bit_and x M2 ≡ lanes w (λ t. bit_and t m2) l =
+          ap (λ z. bit_and z M2) p ∙ masked w n m2 l b h2 (λ t. t) id-under M2 q2 in
+    both-or left right
+      ∙ (lanes-or w n (λ t. bit_and (t * 2 ^ k) m1) (λ t. bit_and t m2)
+          (mask-under w n m1 h1 (λ t. t * 2 ^ k)) (mask-under w n m2 h2 (λ t. t)) l b
+      ∙ lanes-ext w n _ g same l b)
+
+spread-one : (x : ℕ) → x < 2 ^ 48
+    → bit_or (bit_and (x * 2 ^ 8 % 2 ^ 64) 0x00ffffff00000000) (bit_and x 0x0000000000ffffff)
+      ≡ lanes 32 (λ t. t) [ x % 2 ^ 24, x / 2 ^ 24 ]
+spread-one x h =
+    raise-step 64 (2 ^ 48) 8 0x00ffffff00000000 0x0000000000ffffff [ x ] (h, tt) omega omega omega omega omega _ _ refl refl
+      (λ t. t % 2 ^ 24 + 2 ^ 32 * (t / 2 ^ 24)) split24 x omega
+      ∙ omega
+
+spread-two : (a b x : ℕ) → a < 2 ^ 24 → b < 2 ^ 24 → x ≡ lanes 32 (λ t. t) [ a, b ]
+    → bit_or (bit_and (x * 2 ^ 4 % 2 ^ 64) 0x0fff00000fff0000) (bit_and x 0x00000fff00000fff)
+      ≡ lanes 16 (λ t. t) [ a % 2 ^ 12, a / 2 ^ 12, b % 2 ^ 12, b / 2 ^ 12 ]
+spread-two a b x ha hb p =
+    raise-step 32 (2 ^ 24) 4 0x0fff0000 0x00000fff [ a, b ] (ha, (hb, tt)) omega omega omega omega omega _ _ refl refl
+      (λ t. t % 2 ^ 12 + 2 ^ 16 * (t / 2 ^ 12)) split12 x p
+      ∙ omega
+
+spread-four : (a b c d x : ℕ) → a < 2 ^ 12 → b < 2 ^ 12 → c < 2 ^ 12 → d < 2 ^ 12
+    → x ≡ lanes 16 (λ t. t) [ a, b, c, d ]
+    → bit_or (bit_and (x * 2 ^ 2 % 2 ^ 64) 0x3f003f003f003f00) (bit_and x 0x003f003f003f003f)
+      ≡ lanes 8 (λ t. t) [ a % 2 ^ 6, a / 2 ^ 6, b % 2 ^ 6, b / 2 ^ 6, c % 2 ^ 6, c / 2 ^ 6, d % 2 ^ 6, d / 2 ^ 6 ]
+spread-four a b c d x ha hb hc hd p =
+    raise-step 16 (2 ^ 12) 2 0x3f00 0x003f [ a, b, c, d ] (ha, (hb, (hc, (hd, tt)))) omega omega omega omega omega _ _ refl refl
+      (λ t. t % 2 ^ 6 + 2 ^ 8 * (t / 2 ^ 6)) split6 x p
+      ∙ omega
+
+same8 : (w : ℕ) {a b c d e f g h a' b' c' d' e' f' g' h' : ℕ}
+    → a ≡ a' → b ≡ b' → c ≡ c' → d ≡ d' → e ≡ e' → f ≡ f' → g ≡ g' → h ≡ h'
+    → lanes w (λ t. t) [ a, b, c, d, e, f, g, h ] ≡ lanes w (λ t. t) [ a', b', c', d', e', f', g', h' ]
+same8 w p q r s t u v x = λ i. lanes w (λ t. t) [ p i, q i, r i, s i, t i, u i, v i, x i ]
+
+-- The eight 6-bit values of six bytes, the last one lowest.
+pub spread-bytes : (a b c d e f x : ℕ) → a < 256 → b < 256 → c < 256 → d < 256 → e < 256 → f < 256
+    → x / 2 ^ 16 ≡ a * 2 ^ 40 + b * 2 ^ 32 + c * 2 ^ 24 + d * 2 ^ 16 + e * 2 ^ 8 + f
+    → spread x ≡ lanes 8 (λ t. t)
+        [ f % 64, e % 16 * 4 + f / 64, d % 4 * 16 + e / 16, d / 4
+        , c % 64, b % 16 * 4 + c / 64, a % 4 * 16 + b / 16, a / 4 ]
+unfolding spread
+spread-bytes a b c d e f x ha hb hc hd he hf p =
+    let y = x / 2 ^ 16 in
+    let hy : y < 2 ^ 48 = omega in
+    let low : y % 2 ^ 24 ≡ d * 2 ^ 16 + e * 2 ^ 8 + f = omega in
+    let high : y / 2 ^ 24 ≡ a * 2 ^ 16 + b * 2 ^ 8 + c = omega in
+    let l = y % 2 ^ 24 in
+    let h = y / 2 ^ 24 in
+    let s2 = spread-two l h _ omega omega (spread-one y hy) in
+    spread-four (l % 2 ^ 12) (l / 2 ^ 12) (h % 2 ^ 12) (h / 2 ^ 12) _ omega omega omega omega s2
+      ∙ same8 8 omega omega omega omega omega omega omega omega
+
+-- ---- Eight values to six bytes
+
+lower-step : (w n m1 m2 k j : ℕ) (l : List ℕ) → Below n l → n ≤ 2 ^ w → m1 * 2 ^ k < 2 ^ w → m1 < 2 ^ w → m2 < 2 ^ w
+    → m2 % 2 ^ j ≡ 0 → (2 ^ w) ^ length l ≤ 2 ^ 64
+    → (M1 M2 : ℕ) → M1 ≡ lanes w (λ _. m1) l → M2 ≡ lanes w (λ _. m2) l
+    → (g : ℕ → ℕ) → ((t : ℕ) → t < n → bit_or (bit_and t m1 * 2 ^ k) (bit_and t m2 / 2 ^ j) ≡ g t)
+    → (x : ℕ) → x ≡ lanes w (λ t. t) l
+    → bit_or (bit_and x M1 * 2 ^ k % 2 ^ 64) (bit_and x M2 / 2 ^ j) ≡ lanes w g l
+lower-step w n m1 m2 k j l b hw hk h1 h2 hj fit M1 M2 q1 q2 g same x p =
+    let id-under : Under n (2 ^ w) (λ t. t) = λ t ht. omega in
+    let a1 = ap (λ z. bit_and z M1) p ∙ masked w n m1 l b h1 (λ t. t) id-under M1 q1 in
+    let a2 = ap (λ z. bit_and z M2) p ∙ masked w n m2 l b h2 (λ t. t) id-under M2 q2 in
+    let up : Under n (2 ^ w) (λ t. bit_and t m1 * 2 ^ k) =
+          λ t ht. let le : bit_and t m1 ≤ m1 = bit_and-le_right t m1 in grind in
+    let down : Under n (2 ^ w) (λ t. bit_and t m2 / 2 ^ j) =
+          λ t ht. let le : bit_and t m2 ≤ m2 = bit_and-le_right t m2 in grind in
+    both-or
+        (ap (λ z. z * 2 ^ k % 2 ^ 64) a1 ∙ raised w n k l b (λ t. bit_and t m1) up fit)
+        (ap (λ z. z / 2 ^ j) a2 ∙ lowered w n (2 ^ j) l b (two-pow-pos j) (λ t. bit_and t m2) (clear j m2 hj))
+      ∙ (lanes-or w n _ _ up down l b ∙ lanes-ext w n _ g same l b)
+
+close-four : (v0 v1 v2 v3 v4 v5 v6 v7 x : ℕ)
+    → v0 < 64 → v1 < 64 → v2 < 64 → v3 < 64 → v4 < 64 → v5 < 64 → v6 < 64 → v7 < 64
+    → x ≡ lanes 8 (λ t. t) [ v0, v1, v2, v3, v4, v5, v6, v7 ]
+    → bit_or (bit_and x 0x003f003f003f003f * 2 ^ 6 % 2 ^ 64) (bit_and x 0x3f003f003f003f00 / 2 ^ 8)
+      ≡ lanes 16 (λ t. t) [ v0 * 2 ^ 6 + v1, v2 * 2 ^ 6 + v3, v4 * 2 ^ 6 + v5, v6 * 2 ^ 6 + v7 ]
+close-four v0 v1 v2 v3 v4 v5 v6 v7 x h0 h1 h2 h3 h4 h5 h6 h7 p =
+    let g = λ (t : ℕ). bit_or (bit_and t 0x003f * 2 ^ 6) (bit_and t 0x3f00 / 2 ^ 8) in
+    lower-step 16 (2 ^ 16) 0x003f 0x3f00 6 8 [ v0 + 2 ^ 8 * v1, v2 + 2 ^ 8 * v3, v4 + 2 ^ 8 * v5, v6 + 2 ^ 8 * v7 ]
+      (omega, (omega, (omega, (omega, tt)))) omega omega omega omega refl omega _ _ refl refl g (λ _ _. refl) x (p ∙ omega)
+      ∙ (λ i. lanes 16 (λ t. t) [ merge6 v0 v1 h0 h1 i, merge6 v2 v3 h2 h3 i, merge6 v4 v5 h4 h5 i, merge6 v6 v7 h6 h7 i ])
+
+close-two : (a b c d x : ℕ) → a < 2 ^ 12 → b < 2 ^ 12 → c < 2 ^ 12 → d < 2 ^ 12 → x ≡ lanes 16 (λ t. t) [ a, b, c, d ]
+    → bit_or (bit_and x 0x00000fff00000fff * 2 ^ 12 % 2 ^ 64) (bit_and x 0x0fff00000fff0000 / 2 ^ 16)
+      ≡ lanes 32 (λ t. t) [ a * 2 ^ 12 + b, c * 2 ^ 12 + d ]
+close-two a b c d x ha hb hc hd p =
+    let g = λ (t : ℕ). bit_or (bit_and t 0x00000fff * 2 ^ 12) (bit_and t 0x0fff0000 / 2 ^ 16) in
+    lower-step 32 (2 ^ 32) 0x00000fff 0x0fff0000 12 16 [ a + 2 ^ 16 * b, c + 2 ^ 16 * d ]
+      (omega, (omega, tt)) omega omega omega omega refl omega _ _ refl refl g (λ _ _. refl) x (p ∙ omega)
+      ∙ (λ i. lanes 32 (λ t. t) [ merge12 a b ha hb i, merge12 c d hc hd i ])
+
+-- The byte order of each half.
+turn-two : (a b c d e f x : ℕ) → a < 256 → b < 256 → c < 256 → d < 256 → e < 256 → f < 256
+    → x ≡ lanes 32 (λ t. t) [ a * 2 ^ 16 + b * 2 ^ 8 + c, d * 2 ^ 16 + e * 2 ^ 8 + f ]
+    → bit_or (bit_or (bit_and x 0x00ff000000ff0000 / 2 ^ 16) (bit_and x 0x0000ff000000ff00))
+        (bit_and x 0x000000ff000000ff * 2 ^ 16 % 2 ^ 64)
+      ≡ lanes 32 (λ t. t) [ a + 2 ^ 8 * b + 2 ^ 16 * c, d + 2 ^ 8 * e + 2 ^ 16 * f ]
+turn-two a b c d e f x ha hb hc hd he hf p =
+    let l = [ a * 2 ^ 16 + b * 2 ^ 8 + c, d * 2 ^ 16 + e * 2 ^ 8 + f ] in
+    let b32 : Below (2 ^ 32) l = (omega, (omega, tt)) in
+    let id-under : Under (2 ^ 32) (2 ^ 32) (λ t. t) = λ t ht. ht in
+    let at : (m M : ℕ) → m < 2 ^ 32 → M ≡ lanes 32 (λ _. m) l → bit_and x M ≡ lanes 32 (λ t. bit_and t m) l = λ m M hm q.
+          ap (λ z. bit_and z M) p ∙ masked 32 (2 ^ 32) m l b32 hm (λ t. t) id-under M q in
+    let low : Under (2 ^ 32) (2 ^ 32) (λ t. bit_and t 0x00ff0000 / 2 ^ 16) =
+          λ t _. let le : bit_and t 0x00ff0000 ≤ 0x00ff0000 = bit_and-le_right t _ in omega in
+    let mid : Under (2 ^ 32) (2 ^ 32) (λ t. bit_and t 0x0000ff00) =
+          λ t _. let le : bit_and t 0x0000ff00 ≤ 0x0000ff00 = bit_and-le_right t _ in omega in
+    let top : Under (2 ^ 32) (2 ^ 32) (λ t. bit_and t 0x000000ff * 2 ^ 16) =
+          λ t _. let le : bit_and t 0x000000ff ≤ 0x000000ff = bit_and-le_right t _ in omega in
+    both-or
+        (both-or
+            (ap (λ z. z / 2 ^ 16) (at 0x00ff0000 0x00ff000000ff0000 omega refl)
+              ∙ lowered 32 (2 ^ 32) (2 ^ 16) l b32 omega (λ t. bit_and t 0x00ff0000) (clear 16 0x00ff0000 refl))
+            (at 0x0000ff00 0x0000ff000000ff00 omega refl)
+          ∙ lanes-or 32 (2 ^ 32) _ _ low mid l b32)
+        (ap (λ z. z * 2 ^ 16 % 2 ^ 64) (at 0x000000ff 0x000000ff000000ff omega refl)
+          ∙ raised 32 (2 ^ 32) 16 l b32 (λ t. bit_and t 0x000000ff) top omega)
+      ∙ (lanes-or 32 (2 ^ 32) _ _ (λ t ht. bit_or-lt-two-pow 32 _ _ (low t ht) (mid t ht)) top l b32
+      ∙ (λ i. lanes 32 (λ t. t) [ turned a b c ha hb hc i, turned d e f hd he hf i ]))
+
+-- The six bytes of eight 6-bit values.
+pub close-values : (v0 v1 v2 v3 v4 v5 v6 v7 x : ℕ)
+    → v0 < 64 → v1 < 64 → v2 < 64 → v3 < 64 → v4 < 64 → v5 < 64 → v6 < 64 → v7 < 64
+    → x ≡ lanes 8 (λ t. t) [ v0, v1, v2, v3, v4, v5, v6, v7 ]
+    → close_gaps x ≡ lanes 8 (λ t. t)
+        [ v0 * 4 + v1 / 16, v1 % 16 * 16 + v2 / 4, v2 % 4 * 64 + v3
+        , v4 * 4 + v5 / 16, v5 % 16 * 16 + v6 / 4, v6 % 4 * 64 + v7 ]
+unfolding close_gaps
+close-values v0 v1 v2 v3 v4 v5 v6 v7 x h0 h1 h2 h3 h4 h5 h6 h7 p =
+    let a = v0 * 4 + v1 / 16 in
+    let b = v1 % 16 * 16 + v2 / 4 in
+    let c = v2 % 4 * 64 + v3 in
+    let d = v4 * 4 + v5 / 16 in
+    let e = v5 % 16 * 16 + v6 / 4 in
+    let f = v6 % 4 * 64 + v7 in
+    let s1 = close-four v0 v1 v2 v3 v4 v5 v6 v7 x h0 h1 h2 h3 h4 h5 h6 h7 p in
+    let s2 = close-two (v0 * 2 ^ 6 + v1) (v2 * 2 ^ 6 + v3) (v4 * 2 ^ 6 + v5) (v6 * 2 ^ 6 + v7) _ omega omega omega omega s1 in
+    let g1 : (v0 * 2 ^ 6 + v1) * 2 ^ 12 + (v2 * 2 ^ 6 + v3) ≡ a * 2 ^ 16 + b * 2 ^ 8 + c = omega in
+    let g2 : (v4 * 2 ^ 6 + v5) * 2 ^ 12 + (v6 * 2 ^ 6 + v7) ≡ d * 2 ^ 16 + e * 2 ^ 8 + f = omega in
+    let s3 = turn-two a b c d e f _ omega omega omega omega omega omega (s2 ∙ (λ i. lanes 32 (λ t. t) [ g1 i, g2 i ])) in
+    let l = a + 2 ^ 8 * b + 2 ^ 16 * c in
+    let h = d + 2 ^ 8 * e + 2 ^ 16 * f in
+    ap (λ z. bit_or (bit_and z 0x0000000000ffffff) (bit_and z 0x00ffffff00000000 / 2 ^ 8)) (s3 ∙ omega)
+      ∙ (merge24 l h omega omega ∙ omega)

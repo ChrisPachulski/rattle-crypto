@@ -1,17 +1,11 @@
 //! AES-256-GCM (NIST SP 800-38D) with 96-bit nonces and 128-bit tags, with the
 //! names of the `aes-gcm` and `aead` crates.
 
-use crate::aes::Aes256;
-use crate::ghash::{Ghash, HashKey};
-use crate::kernels::Keys;
-use crate::subtle::equal;
+use rattle_crypto_core::gcm;
 
 use aead::{Aead, Error, InvalidLength, KeyInit, Nonce, Payload};
 
 const TAG_LEN: usize = 16;
-
-/// The longest text and associated data, as in the `aes-gcm` crate.
-const MOST_BYTES: u64 = 1 << 36;
 
 pub mod aead {
     //! The traits and types that `aes_gcm::aead` has.
@@ -147,33 +141,16 @@ pub mod aead {
     }
 }
 
-/// An expanded key.
+/// An expanded key. `proved/gcm` encrypts and decrypts with it.
 #[derive(Clone)]
 pub struct Aes256Gcm {
-    cipher: Cipher,
-}
-
-/// Both do the same, on the processors that they are for.
-#[derive(Clone)]
-enum Cipher {
-    Instructions(Keys),
-    Portable(Portable),
-}
-
-/// The cipher in Rust, for any processor.
-#[derive(Clone)]
-struct Portable {
-    aes: Aes256,
-    hash_key: HashKey,
+    cipher: gcm::Aes256Gcm,
 }
 
 impl KeyInit for Aes256Gcm {
     fn new(key: &[u8; 32]) -> Aes256Gcm {
-        match Keys::new(key) {
-            Some(keys) => Aes256Gcm {
-                cipher: Cipher::Instructions(keys),
-            },
-            None => Aes256Gcm::portable(key),
+        Aes256Gcm {
+            cipher: gcm::Aes256Gcm::new(key),
         }
     }
 
@@ -218,30 +195,23 @@ impl Aead for Aes256Gcm {
 }
 
 impl Aes256Gcm {
-    /// What `new` makes on a processor without instructions for AES, so that tests
-    /// can check it on any.
+    /// The same as `new`, from when there were two ciphers.
     #[doc(hidden)]
     pub fn portable(key: &[u8; 32]) -> Aes256Gcm {
-        Aes256Gcm {
-            cipher: Cipher::Portable(Portable::new(key)),
-        }
+        Aes256Gcm::new(key)
     }
 
-    /// Encrypts `text` where it is and gives its tag.
+    /// Encrypts `text` where it is and gives its tag. An error means that the text is above
+    /// 2^36 - 32 bytes or the associated data above 2^61 - 1, the standard's limits.
     pub fn encrypt_in_place_detached(
         &self,
         nonce: &Nonce<Aes256Gcm>,
         aad: &[u8],
         text: &mut [u8],
     ) -> Result<[u8; 16], Error> {
-        check_lengths(aad, text)?;
-        match &self.cipher {
-            Cipher::Instructions(keys) => Ok(keys.seal(nonce.bytes(), aad, text)),
-            Cipher::Portable(portable) => {
-                let first = portable.keystream(nonce.bytes(), 1);
-                portable.apply_keystream(nonce.bytes(), &first, text);
-                Ok(portable.tag(aad, text, &first))
-            }
+        match self.cipher.seal_in_place(nonce.bytes(), aad, text) {
+            Some(tag) => Ok(tag),
+            None => Err(Error),
         }
     }
 
@@ -253,128 +223,10 @@ impl Aes256Gcm {
         text: &mut [u8],
         tag: &[u8],
     ) -> Result<(), Error> {
-        check_lengths(aad, text)?;
-        match &self.cipher {
-            Cipher::Instructions(keys) => {
-                let want = keys.tag(nonce.bytes(), aad, text);
-                if !bool::from(equal(&want, tag)) {
-                    return Err(Error);
-                }
-                keys.crypt(nonce.bytes(), text);
-            }
-            Cipher::Portable(portable) => {
-                let first = portable.keystream(nonce.bytes(), 1);
-                let want = portable.tag(aad, text, &first);
-                if !bool::from(equal(&want, tag)) {
-                    return Err(Error);
-                }
-                portable.apply_keystream(nonce.bytes(), &first, text);
-            }
-        }
-        Ok(())
-    }
-}
-
-impl Portable {
-    fn new(key: &[u8; 32]) -> Portable {
-        let aes = Aes256::new(key);
-        let mut zeros = [0u32; 16];
-        aes.encrypt4(&mut zeros);
-        let hash_key = HashKey::new(
-            pair(zeros[0], zeros[1]).swap_bytes(),
-            pair(zeros[2], zeros[3]).swap_bytes(),
-        );
-        Portable { aes, hash_key }
-    }
-
-    /// The encryption of four counter blocks from `counter` on, as eight
-    /// little-endian words.
-    fn keystream(&self, n: &[u8; 12], counter: u32) -> [u64; 8] {
-        let n0 = u32::from_le_bytes([n[0], n[1], n[2], n[3]]);
-        let n1 = u32::from_le_bytes([n[4], n[5], n[6], n[7]]);
-        let n2 = u32::from_le_bytes([n[8], n[9], n[10], n[11]]);
-        let count = |i: u32| -> u32 { counter.wrapping_add(i).swap_bytes() };
-        let mut b = [
-            n0,
-            n1,
-            n2,
-            count(0),
-            n0,
-            n1,
-            n2,
-            count(1),
-            n0,
-            n1,
-            n2,
-            count(2),
-            n0,
-            n1,
-            n2,
-            count(3),
-        ];
-        self.aes.encrypt4(&mut b);
-        [
-            pair(b[0], b[1]),
-            pair(b[2], b[3]),
-            pair(b[4], b[5]),
-            pair(b[6], b[7]),
-            pair(b[8], b[9]),
-            pair(b[10], b[11]),
-            pair(b[12], b[13]),
-            pair(b[14], b[15]),
-        ]
-    }
-
-    /// `first` is the keystream from counter 1, whose first block is the
-    /// tag's mask. The text starts at counter 2.
-    fn apply_keystream(&self, nonce: &[u8; 12], first: &[u64; 8], text: &mut [u8]) {
-        let head = text.len().min(48);
-        let (start, rest) = text.split_at_mut(head);
-        xor(start, &first[2..]);
-        let mut counter: u32 = 5;
-        for chunk in rest.chunks_mut(64) {
-            xor(chunk, &self.keystream(nonce, counter));
-            counter = counter.wrapping_add(4);
-        }
-    }
-
-    fn tag(&self, aad: &[u8], text: &[u8], first: &[u64; 8]) -> [u8; 16] {
-        let mut hash = Ghash::new(&self.hash_key);
-        hash.update_padded(aad);
-        hash.update_padded(text);
-        let (high, low) = hash.finish(aad.len(), text.len());
-        let mut tag = [0u8; 16];
-        tag[..8].copy_from_slice(&(high.swap_bytes() ^ first[0]).to_le_bytes());
-        tag[8..].copy_from_slice(&(low.swap_bytes() ^ first[1]).to_le_bytes());
-        tag
-    }
-}
-
-fn check_lengths(aad: &[u8], text: &[u8]) -> Result<(), Error> {
-    if text.len() as u64 > MOST_BYTES || aad.len() as u64 > MOST_BYTES {
-        return Err(Error);
-    }
-    Ok(())
-}
-
-#[inline(always)]
-fn pair(low: u32, high: u32) -> u64 {
-    u64::from(low) | (u64::from(high) << 32)
-}
-
-/// Mixes a keystream of little-endian words into at most as many bytes.
-fn xor(text: &mut [u8], words: &[u64]) {
-    for (bytes, word) in text.chunks_mut(8).zip(words.iter()) {
-        if bytes.len() == 8 {
-            let old = u64::from_le_bytes([
-                bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-            ]);
-            bytes.copy_from_slice(&(old ^ *word).to_le_bytes());
+        if self.cipher.open_in_place(nonce.bytes(), aad, text, tag) {
+            Ok(())
         } else {
-            let mask = word.to_le_bytes();
-            for (b, m) in bytes.iter_mut().zip(mask.iter()) {
-                *b ^= *m;
-            }
+            Err(Error)
         }
     }
 }

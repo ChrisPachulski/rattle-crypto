@@ -1,0 +1,285 @@
+-- The goals of montgomery.rt, in terms of lists and numbers alone.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.List use get_elem?, get_or, length, length-set, replicate, set
+from native.Nat use mod-eq_of_lt, mod-lt, mod-mod, mul-mod-mod, pow-suc
+from std.List use List
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.crypto_rsa.specs.Limbs use a_modulus, low, value, word
+from Rattle.crypto_rsa.specs.Lemmas.Modular use clears
+from Rattle.crypto_rsa.specs.Lemmas.Powers use
+    doubled, ends, even-power, odd-power, plain-product, reaches-R, scaled-product, squared
+from Rattle.crypto_rsa.specs.Lemmas.Steps use low-whole, row-step
+from Rattle.crypto_rsa.specs.Lemmas.Values use Words, at, low-written, value-bound, value-low, value-zeros
+from Rattle.crypto_rsa.specs.Lemmas.Whole use one-limb, one-limb-below, product-step, reduced, top-limb
+
+-- ── reduce ────────────────────────────────────────────────────────────────────────────────────
+
+pub reduce-over : (x new n : List ℕ) (top b : ℕ) → Words x → Words new → Words n → length x ≡ length n →
+    length new ≡ length x → value x + top * word ^ length n < 2 * value n → (top ≢ 0) ⊎ (value n ≤ value x) →
+    value new + value n ≡ value x + b * word ^ length n → b ≤ 1 →
+    value new ≡ (value x + top * word ^ length n) % value n
+reduce-over x new n top b wx wnew wn l l' fits why e hb =
+    reduced (value x) top (word ^ length n) (value n) (value new) b fits (value-bound n wn)
+      (subst (λ k. value x < word ^ k) l (value-bound x wx))
+      (subst (λ k. value new < word ^ k) (l' ∙ l) (value-bound new wnew)) hb why e
+
+pub reduce-under : (x new n : List ℕ) (top : ℕ) → new ≡ x → top ≡ 0 → value x < value n →
+    value new ≡ (value x + top * word ^ length n) % value n
+reduce-under x new n top same none below =
+    let z : value x + top * word ^ length n ≡ value x = ap (λ t. value x + t * word ^ length n) none ∙ omega in
+    ap value same ∙ sym (ap (λ v. v % value n) z ∙ mod-eq_of_lt below)
+
+-- ── double ────────────────────────────────────────────────────────────────────────────────────
+
+pub doubled-whole : (cur orig : List ℕ) (i k carry : ℕ) → length cur ≡ length orig → length orig ≡ k → i ≡ k →
+    low i cur + carry * word ^ i ≡ 2 * low i orig → value cur + carry * word ^ k ≡ 2 * value orig
+doubled-whole cur orig i k carry l lk ik e =
+    let a : low i cur ≡ value cur = low-whole cur i omega omega in
+    let b : low i orig ≡ value orig = low-whole orig i omega omega in
+    ap₂ (λ x j. x + carry * word ^ j) (sym a) (sym ik) ∙ e ∙ ap (λ x. 2 * x) b
+
+-- ── row ───────────────────────────────────────────────────────────────────────────────────────
+
+pub row-begin : (sum right modulus : List ℕ) (l m s r n c c' : ℕ) →
+    get_elem? sum 0 ≡ some s → get_elem? right 0 ≡ some r → get_elem? modulus 0 ≡ some n →
+    (get_or sum 0 0 + l * get_or right 0 0 + m * get_or modulus 0 0) % word ≡ 0 →
+    c ≡ (s + l * r) / word → c' ≡ ((s + l * r) % word + m * n) / word →
+    word * low 0 sum + (c + c') * (word ^ 0 * word) ≡ low 1 sum + l * low 1 right + m * low 1 modulus
+row-begin sum right modulus l m s r n c c' es er en clear ec ec' =
+    let hs = at sum 0 es in let hr = at right 0 er in let hn = at modulus 0 en in
+    let clear' : (s + l * r + m * n) % word ≡ 0 =
+        ap₂ (λ a b. (a + l * b + m * n) % word) (sym hs) (sym hr)
+          ∙ ap (λ b. (get_or sum 0 0 + l * get_or right 0 0 + m * b) % word) (sym hn) ∙ clear in
+    let total : (c + c') * word ≡ s + l * r + m * n = omega only (clear', ec, ec') in
+    (let a : word * low 0 sum + (c + c') * (word ^ 0 * word) ≡ (c + c') * word = omega in a)
+      ∙ total
+      ∙ ap₂ (λ a b. a + l * b + m * n) (sym hs) (sym hr)
+      ∙ ap (λ b. get_or sum 0 0 + l * get_or right 0 0 + m * b) (sym hn)
+      ∙ omega
+
+pub row-end : (cur orig right modulus : List ℕ) (i k l m c c' top last : ℕ) →
+    (length cur ≡ length orig)
+    × ((j : ℕ) → i ≤ j → get_or cur j 0 ≡ get_or orig j 0)
+    × (word * low i cur + (c + c') * (word ^ i * word)
+        ≡ low (suc i) orig + l * low (suc i) right + m * low (suc i) modulus) →
+    length orig ≡ k → suc i ≡ k → length right ≡ k → length modulus ≡ k → last ≡ top + c + c' →
+    word * (value (set cur i (last % word)) + last / word * word ^ length orig)
+      ≡ value orig + top * word ^ length orig + l * value right + m * value modulus
+row-end cur orig right modulus i k l m c c' top last (len, _, sum) lo ik lr ln e =
+    let t = last % word in
+    let P = word ^ i in
+    let all : (xs : List ℕ) → length xs ≡ k → low (suc i) xs ≡ value xs = λ xs h. low-whole xs (suc i) omega omega in
+    let new : value (set cur i t) ≡ low i cur + t * P =
+        sym (all (set cur i t) (length-set cur i t ∙ len ∙ lo)) ∙ low-written i cur t omega in
+    let power : word ^ length orig ≡ P * word = ap (λ j. word ^ j) (lo ∙ sym ik) ∙ pow-suc word i in
+    let split : last ≡ word * (last / word) + t = omega in
+    let scaled = ap (λ z. z * (P * word)) (sym split ∙ e) in
+    ap₂ (λ a b. word * (a + last / word * b)) new power
+      ∙ omega only (sum, scaled)
+      ∙ ap₂ (λ a b. a + top * b + l * low (suc i) right + m * low (suc i) modulus) (all orig lo) (sym power)
+      ∙ ap₂ (λ a b. value orig + top * word ^ length orig + l * a + m * b) (all right lr) (all modulus ln)
+
+-- The same turn of the loop, for a product and a total that have names.
+pub row-turn : (cur orig right modulus : List ℕ) (i i' l m c c' s r n product total : ℕ) →
+    (length cur ≡ length orig)
+    × ((j : ℕ) → i ≤ j → get_or cur j 0 ≡ get_or orig j 0)
+    × (word * low i cur + (c + c') * (word ^ i * word)
+        ≡ low (suc i) orig + l * low (suc i) right + m * low (suc i) modulus) →
+    i < length cur → get_elem? cur (i + 1) ≡ some s → get_elem? right (i + 1) ≡ some r →
+    get_elem? modulus (i + 1) ≡ some n → i' ≡ suc i →
+    product ≡ s + l * r + c → total ≡ product % word + m * n + c' →
+    (length (set cur i (total % word)) ≡ length orig)
+    × ((j : ℕ) → i' ≤ j → get_or (set cur i (total % word)) j 0 ≡ get_or orig j 0)
+    × (word * low i' (set cur i (total % word)) + (product / word + total / word) * (word ^ i' * word)
+        ≡ low (suc i') orig + l * low (suc i') right + m * low (suc i') modulus)
+row-turn cur orig right modulus i i' l m c c' s r n product total inv h es er en next ep et =
+    let whole : total ≡ (s + l * r + c) % word + m * n + c' = et ∙ ap (λ p. p % word + m * n + c') ep in
+    let (len, tail, sum) = row-step cur orig right modulus i i' l m c c' s r n inv h es er en next in
+    let new : set cur i (((s + l * r + c) % word + m * n + c') % word) ≡ set cur i (total % word) =
+        ap (λ t. set cur i (t % word)) (sym whole) in
+    (ap length (sym new) ∙ len, (λ j q. ap (λ x. get_or x j 0) (sym new) ∙ tail j q),
+      ap₂ (λ x t. word * low i' x + (product / word + t / word) * (word ^ i' * word)) (sym new) whole
+        ∙ ap (λ p. word * low i' (set cur i (((s + l * r + c) % word + m * n + c') % word))
+            + (p / word + ((s + l * r + c) % word + m * n + c') / word) * (word ^ i' * word)) ep
+        ∙ sum)
+
+-- ── multiply ──────────────────────────────────────────────────────────────────────────────────
+
+-- The multiple that clears the lowest limb.
+pub clearing : (sum right modulus : List ℕ) (s l r inverse product first multiple : ℕ) →
+    get_elem? sum 0 ≡ some s → get_elem? right 0 ≡ some r → (get_or modulus 0 0 * inverse + 1) % word ≡ 0 →
+    product ≡ (l * r) % word → first ≡ (s + product) % word → multiple ≡ (first * inverse) % word →
+    (get_or sum 0 0 + l * get_or right 0 0 + multiple * get_or modulus 0 0) % word ≡ 0
+clearing sum right modulus s l r inverse product first multiple es er inv ep ef em =
+    let n = get_or modulus 0 0 in
+    let f : first ≡ (s + l * r) % word = omega only (ep, ef) in
+    ap₂ (λ a b. (a + l * b + multiple * n) % word) (at sum 0 es) (at right 0 er)
+      ∙ ap (λ z. (s + l * r + z * n) % word) (em ∙ ap (λ z. z * inverse % word) f)
+      ∙ clears (s + l * r) n inverse inv
+
+pub product-begin : (left right modulus sum : List ℕ) (k : ℕ) → sum ≡ replicate k 0 → length sum ≡ k →
+    value right < value modulus →
+    (length sum ≡ k)
+    × (0 ≤ 2)
+    × (value sum + 0 * word ^ k < value right + value modulus)
+    × ((word ^ 0 * (value sum + 0 * word ^ k)) % value modulus ≡ (low 0 left * value right) % value modulus)
+product-begin left right modulus sum k e len below =
+    let z : value sum ≡ 0 = ap value e ∙ value-zeros k in
+    (len, omega, omega only (z, below), ap (λ v. v % value modulus) (let t : word ^ 0 * (value sum + 0 * word ^ k) ≡ 0 * value right = omega only z in t))
+
+-- `row` sees the sum through a borrow: `before` and `after` are what it read and left.
+pub product-turn : (left right modulus sum sum' before after after' : List ℕ) (i i' k top top' l m : ℕ) →
+    (length sum ≡ k)
+    × (top ≤ 2)
+    × (value sum + top * word ^ k < value right + value modulus)
+    × ((word ^ i * (value sum + top * word ^ k)) % value modulus ≡ (low i left * value right) % value modulus) →
+    before ≡ sum → sum' ≡ after' → after' ≡ after → length after ≡ length before → top' ≤ 2 →
+    l < word → m < word → get_elem? left i ≡ some l → i' ≡ suc i →
+    word * (value after + top' * word ^ length before)
+      ≡ value before + top * word ^ length before + l * value right + m * value modulus →
+    (length sum' ≡ k)
+    × (top' ≤ 2)
+    × (value sum' + top' * word ^ k < value right + value modulus)
+    × ((word ^ i' * (value sum' + top' * word ^ k)) % value modulus ≡ (low i' left * value right) % value modulus)
+product-turn left right modulus sum sum' before after after' i i' k top top' l m inv eb ea ea' len t' hl hm el n e =
+    product-step left right modulus sum sum' i i' k top top' l m inv
+      (ap length (ea ∙ ea') ∙ len ∙ ap length eb) t' hl hm el n
+      (ap₂ (λ x b. word * (value x + top' * word ^ length b)) (ea ∙ ea') (sym eb) ∙ e
+        ∙ ap (λ b. value b + top * word ^ length b + l * value right + m * value modulus) eb)
+
+pub product-end : (left right modulus sum result before after after' : List ℕ) (i k top : ℕ) →
+    (length sum ≡ k)
+    × (top ≤ 2)
+    × (value sum + top * word ^ k < value right + value modulus)
+    × ((word ^ i * (value sum + top * word ^ k)) % value modulus ≡ (low i left * value right) % value modulus) →
+    before ≡ sum → result ≡ after' → after' ≡ after → i ≡ k → length left ≡ k →
+    value after ≡ (value before + top * word ^ k) % value modulus →
+    (word ^ k * value result) % value modulus ≡ (value left * value right) % value modulus
+product-end left right modulus sum result before after after' i k top (_, _, _, inv) eb ea ea' ik ll e =
+    let N = value modulus in
+    ap (λ x. (word ^ k * value x) % N) (ea ∙ ea')
+      ∙ ap (λ z. (word ^ k * z) % N) (e ∙ ap (λ b. (value b + top * word ^ k) % N) eb)
+      ∙ mul-mod-mod (word ^ k) (value sum + top * word ^ k) N
+      ∙ ap (λ j. (word ^ j * (value sum + top * word ^ k)) % N) (sym ik)
+      ∙ inv
+      ∙ ap (λ z. (z * value right) % N) (low-whole left i omega omega)
+
+-- ── r_squared ─────────────────────────────────────────────────────────────────────────────────
+
+pub doublings-begin : (n power zeros old new : List ℕ) (inverse h bit at_ : ℕ) → a_modulus n inverse →
+    get_elem? n at_ ≡ some h → at_ ≡ length n - 1 → bit ≤ h →
+    zeros ≡ replicate (length n) 0 → old ≡ zeros → new ≡ set old at_ bit → power ≡ new →
+    (length power ≡ length n)
+    × (value power < value n)
+    × (value power ≡ (bit * word ^ (length n - 1) * 2 ^ 0) % value n)
+doublings-begin n power zeros old new inverse h bit at_ (two, odd, _, _) eh ea le ez eo en ep =
+    let k = length n - 2 in
+    let len : length n ≡ suc (suc k) = omega in
+    let place : at_ ≡ suc k = omega in
+    let all : power ≡ set (replicate (suc (suc k)) 0) (suc k) bit =
+        ep ∙ en ∙ ap₂ (λ l j. set l j bit) (eo ∙ ez ∙ ap (λ j. replicate j 0) len) place in
+    let v : value power ≡ bit * word ^ suc k = ap value all ∙ one-limb (suc k) bit in
+    let small : bit * word ^ suc k < value n =
+        one-limb-below n k h bit len odd (ap (λ j. get_elem? n j) (sym place) ∙ eh) le in
+    let below : value power < value n = subst (λ z. z < value n) (sym v) small in
+    let same : bit * word ^ suc k ≡ bit * word ^ (length n - 1) * 2 ^ 0 =
+        ap (λ j. bit * word ^ j) {x = suc k} {y = length n - 1} omega ∙ omega in
+    (ap length all ∙ length-set (replicate (suc (suc k)) 0) (suc k) bit ∙ native.List.length-replicate (suc (suc k)) 0 ∙ sym len,
+      below, sym (mod-eq_of_lt below) ∙ ap (λ z. z % value n) (v ∙ same))
+
+pub doublings-turn : (n power power' before after after' : List ℕ) (start i i' : ℕ) → 1 ≤ value n →
+    (length power ≡ length n) × (value power < value n) × (value power ≡ (start * 2 ^ i) % value n) →
+    before ≡ power → power' ≡ after' → after' ≡ after → length after ≡ length before →
+    value after ≡ (2 * value before) % value n → i' ≡ suc i →
+    (length power' ≡ length n) × (value power' < value n) × (value power' ≡ (start * 2 ^ i') % value n)
+doublings-turn n power power' before after after' start i i' pos (len, _, v) eb ea ea' l e next =
+    let e' : value power' ≡ (2 * value power) % value n =
+        ap value (ea ∙ ea') ∙ e ∙ ap (λ b. (2 * value b) % value n) eb in
+    (ap length (ea ∙ ea') ∙ l ∙ ap length eb ∙ len,
+      subst (λ z. z < value n) (sym e') (mod-lt (2 * value power) pos),
+      subst (λ j. value power' ≡ (start * 2 ^ j) % value n) (sym next)
+        (doubled (value n) start (value power) (value power') i e' v))
+
+pub squarings-begin : (n power : List ℕ) (bit spare i : ℕ) → 2 ≤ length n →
+    (length power ≡ length n) × (value power < value n)
+      × (value power ≡ (bit * word ^ (length n - 1) * 2 ^ i) % value n) →
+    bit * 2 ^ spare ≡ word → i ≡ spare + length n →
+    (length power ≡ length n) × (value power < value n)
+      × (value power ≡ (word ^ length n * 2 ^ (length n * 2 ^ 0)) % value n)
+squarings-begin n power bit spare i two (len, below, v) e ei =
+    let k = length n - 1 in
+    let s : suc k ≡ length n = omega in
+    let once : suc k ≡ length n * 2 ^ 0 = omega in
+    (len, below,
+      v ∙ ap (λ z. z % value n)
+        (ap (λ j. bit * word ^ k * 2 ^ j) {x = i} {y = spare + suc k} omega ∙ reaches-R k bit spare e
+          ∙ ap₂ (λ a b. word ^ a * 2 ^ b) s once))
+
+pub squarings-turn : (n power power' left right : List ℕ) (j j' : ℕ) → value n % 2 ≡ 1 →
+    (length power ≡ length n) × (value power < value n)
+      × (value power ≡ (word ^ length n * 2 ^ (length n * 2 ^ j)) % value n) →
+    left ≡ power → right ≡ power → length power' ≡ length n → value power' < value n →
+    (word ^ length n * value power') % value n ≡ (value left * value right) % value n → j' ≡ suc j →
+    (length power' ≡ length n) × (value power' < value n)
+      × (value power' ≡ (word ^ length n * 2 ^ (length n * 2 ^ j')) % value n)
+squarings-turn n power power' left right j j' odd (_, _, v) el er len below e next =
+    let x = 2 ^ (length n * 2 ^ j) in
+    (len, below,
+      subst (λ i. value power' ≡ (word ^ length n * 2 ^ (length n * 2 ^ i)) % value n) (sym next)
+        (scaled-product (value n) (length n) (value power') (value power) (value power) x x odd below
+          (e ∙ ap₂ (λ a b. (value a * value b) % value n) el er) v v
+          ∙ ap (λ z. (word ^ length n * z) % value n) (squared (length n) j)))
+
+pub squarings-end : (n power : List ℕ) (j : ℕ) → j ≡ 6 →
+    value power ≡ (word ^ length n * 2 ^ (length n * 2 ^ j)) % value n →
+    value power ≡ (word ^ length n * word ^ length n) % value n
+squarings-end n power j six v =
+    v ∙ ap (λ i. (word ^ length n * 2 ^ (length n * 2 ^ i)) % value n) six
+      ∙ ap (λ z. (word ^ length n * z) % value n) (ends (length n))
+
+-- ── raise and power ───────────────────────────────────────────────────────────────────────────
+
+-- `half` holds R * b^(e / 2), and the product of it by itself is what an even exponent asks for.
+pub raised-square : (n half square left right : List ℕ) (b h : ℕ) → value n % 2 ≡ 1 →
+    value half ≡ (word ^ length n * b ^ h) % value n → left ≡ half → right ≡ half → value square < value n →
+    (word ^ length n * value square) % value n ≡ (value left * value right) % value n →
+    value square ≡ (word ^ length n * (b ^ h * b ^ h)) % value n
+raised-square n half square left right b h odd v el er below e =
+    scaled-product (value n) (length n) (value square) (value half) (value half) (b ^ h) (b ^ h) odd below
+      (e ∙ ap₂ (λ x y. (value x * value y) % value n) el er) v v
+
+pub raised-even : (n square : List ℕ) (b e : ℕ) → e % 2 ≡ 0 →
+    value square ≡ (word ^ length n * (b ^ (e / 2) * b ^ (e / 2))) % value n →
+    value square ≡ (word ^ length n * b ^ e) % value n
+raised-even n square b e even v = v ∙ ap (λ z. (word ^ length n * z) % value n) (even-power b e even)
+
+pub raised-odd : (n square scaled result left : List ℕ) (b e : ℕ) → value n % 2 ≡ 1 → e % 2 ≡ 1 →
+    value square ≡ (word ^ length n * (b ^ (e / 2) * b ^ (e / 2))) % value n →
+    value scaled ≡ (word ^ length n * b) % value n → left ≡ square → value result < value n →
+    (word ^ length n * value result) % value n ≡ (value left * value scaled) % value n →
+    value result ≡ (word ^ length n * b ^ e) % value n
+raised-odd n square scaled result left b e odd eo vq vs el below v =
+    scaled-product (value n) (length n) (value result) (value square) (value scaled) (b ^ (e / 2) * b ^ (e / 2)) b
+        odd below (v ∙ ap (λ x. (value x * value scaled) % value n) el) vq vs
+      ∙ ap (λ z. (word ^ length n * z) % value n) (odd-power b e eo)
+
+pub raised-once : (n scaled result : List ℕ) (b e : ℕ) → e ≡ 1 → result ≡ scaled →
+    value scaled ≡ (word ^ length n * b) % value n → value result ≡ (word ^ length n * b ^ e) % value n
+raised-once n scaled result b e one same v =
+    let p : b ≡ b ^ e = (let q : b ≡ b ^ 1 = omega in q) ∙ ap (λ k. b ^ k) (sym one) in
+    ap value same ∙ v ∙ ap (λ z. (word ^ length n * z) % value n) p
+
+-- The last factor is plain, and takes R away.
+pub powered : (n square base result left : List ℕ) (e : ℕ) → value n % 2 ≡ 1 → e % 2 ≡ 1 →
+    value square ≡ (word ^ length n * (value base ^ (e / 2) * value base ^ (e / 2))) % value n →
+    left ≡ square → value result < value n →
+    (word ^ length n * value result) % value n ≡ (value left * value base) % value n →
+    value result ≡ value base ^ e % value n
+powered n square base result left e odd eo vq el below v =
+    plain-product (value n) (length n) (value result) (value square) (value base)
+        (value base ^ (e / 2) * value base ^ (e / 2)) odd below
+        (v ∙ ap (λ x. (value x * value base) % value n) el) vq
+      ∙ ap (λ z. z % value n) (odd-power (value base) e eo)

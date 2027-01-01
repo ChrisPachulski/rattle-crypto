@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "agree_crypto",
+    o3 = True,
+    proved = False,
+    deps = [
+        "//:rattle_crypto",
+        "@rattle//library/std",
+    ],
+)

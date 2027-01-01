@@ -1,0 +1,269 @@
+-- Words as lists of lanes: what the operations of specs/Words.antt do to a word, they do in each
+-- lane.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.Bits use
+    bit_and-div-two-pow, bit_and-le_right, bit_and-mod-two-pow, bit_and-two-pow, bit_or-div-two-pow,
+    bit_or-lt-two-pow, bit_or-mod-two-pow, bit_xor-div-two-pow, bit_xor-lt-two-pow, bit_xor-mod-two-pow
+from std.Path use ap, subst, ◌∙◌
+from std.Path use sym as flip
+from Rattle.crypto_base64.specs.Words use ONES, fill, range, reach, symbols, values, wrongs
+
+-- f of each element of l, in lanes of w bits, the first one lowest.
+abbrev pub lanes : (w : ℕ) → (ℕ → ℕ) → List ℕ → ℕ
+lanes w f [] = 0
+lanes w f (c ∷ r) = f c + 2 ^ w * lanes w f r
+
+abbrev pub Below : ℕ → List ℕ → Type 0
+Below n [] = ⊤
+Below n (c ∷ r) = (c < n) × Below n r
+
+-- ---- One lane and the rest
+
+div-lane : (m a x : ℕ) → a < m → (a + m * x) / m ≡ x
+div-lane m a x h = grind
+
+pub mod-lane : (m a x : ℕ) → a < m → (a + m * x) % m ≡ a
+mod-lane m a x h = grind
+
+join : (m q a x : ℕ) → q % m ≡ a → q / m ≡ x → q ≡ a + m * x
+join m q a x r d = grind
+
+pub both : (op : ℕ → ℕ → ℕ) {a b c d : ℕ} → a ≡ c → b ≡ d → op a b ≡ op c d
+both op p q = λ i. op (p i) (q i)
+
+-- An operation that goes digit by digit goes lane by lane.
+lane-step : (w : ℕ) (op : ℕ → ℕ → ℕ)
+    → ((a b : ℕ) → op a b % 2 ^ w ≡ op (a % 2 ^ w) (b % 2 ^ w))
+    → ((a b : ℕ) → op a b / 2 ^ w ≡ op (a / 2 ^ w) (b / 2 ^ w))
+    → (a b x y : ℕ) → a < 2 ^ w → b < 2 ^ w
+    → op (a + 2 ^ w * x) (b + 2 ^ w * y) ≡ op a b + 2 ^ w * op x y
+lane-step w op low high a b x y ha hb =
+    join (2 ^ w) _ _ _
+      (low _ _ ∙ both op (mod-lane (2 ^ w) a x ha) (mod-lane (2 ^ w) b y hb))
+      (high _ _ ∙ both op (div-lane (2 ^ w) a x ha) (div-lane (2 ^ w) b y hb))
+
+lanes-op : (w : ℕ) (op : ℕ → ℕ → ℕ) → op 0 0 ≡ 0
+    → ((a b : ℕ) → op a b % 2 ^ w ≡ op (a % 2 ^ w) (b % 2 ^ w))
+    → ((a b : ℕ) → op a b / 2 ^ w ≡ op (a / 2 ^ w) (b / 2 ^ w))
+    → (n : ℕ) (f g : ℕ → ℕ) → ((c : ℕ) → c < n → f c < 2 ^ w) → ((c : ℕ) → c < n → g c < 2 ^ w)
+    → (l : List ℕ) → Below n l
+    → op (lanes w f l) (lanes w g l) ≡ lanes w (λ c. op (f c) (g c)) l
+lanes-op w op none low high n f g hf hg [] _ = none
+lanes-op w op none low high n f g hf hg (c ∷ r) (h, hs) =
+    lane-step w op low high (f c) (g c) (lanes w f r) (lanes w g r) (hf c h) (hg c h)
+      ∙ ap (λ t. op (f c) (g c) + 2 ^ w * t) (lanes-op w op none low high n f g hf hg r hs)
+
+pub lanes-and : (w n : ℕ) (f g : ℕ → ℕ) → ((c : ℕ) → c < n → f c < 2 ^ w) → ((c : ℕ) → c < n → g c < 2 ^ w)
+    → (l : List ℕ) → Below n l
+    → bit_and (lanes w f l) (lanes w g l) ≡ lanes w (λ c. bit_and (f c) (g c)) l
+lanes-and w = lanes-op w bit_and refl (bit_and-mod-two-pow w) (bit_and-div-two-pow w)
+
+pub lanes-or : (w n : ℕ) (f g : ℕ → ℕ) → ((c : ℕ) → c < n → f c < 2 ^ w) → ((c : ℕ) → c < n → g c < 2 ^ w)
+    → (l : List ℕ) → Below n l
+    → bit_or (lanes w f l) (lanes w g l) ≡ lanes w (λ c. bit_or (f c) (g c)) l
+lanes-or w = lanes-op w bit_or refl (bit_or-mod-two-pow w) (bit_or-div-two-pow w)
+
+pub lanes-xor : (w n : ℕ) (f g : ℕ → ℕ) → ((c : ℕ) → c < n → f c < 2 ^ w) → ((c : ℕ) → c < n → g c < 2 ^ w)
+    → (l : List ℕ) → Below n l
+    → bit_xor (lanes w f l) (lanes w g l) ≡ lanes w (λ c. bit_xor (f c) (g c)) l
+lanes-xor w = lanes-op w bit_xor refl (bit_xor-mod-two-pow w) (bit_xor-div-two-pow w)
+
+-- ---- Sums, differences and multiples
+
+add-step : (m a b x y : ℕ) → a + m * x + (b + m * y) ≡ a + b + m * (x + y)
+add-step m a b x y = omega
+
+pub lanes-add : (w : ℕ) (f g : ℕ → ℕ) (l : List ℕ) → lanes w f l + lanes w g l ≡ lanes w (λ c. f c + g c) l
+lanes-add w f g [] = refl
+lanes-add w f g (c ∷ r) =
+    add-step (2 ^ w) (f c) (g c) (lanes w f r) (lanes w g r) ∙ ap (λ t. f c + g c + 2 ^ w * t) (lanes-add w f g r)
+
+scale-step : (m k a x : ℕ) → k * (a + m * x) ≡ k * a + m * (k * x)
+scale-step m k a x = omega
+
+pub lanes-scale : (w k : ℕ) (f : ℕ → ℕ) (l : List ℕ) → k * lanes w f l ≡ lanes w (λ c. k * f c) l
+lanes-scale w k f [] = omega
+lanes-scale w k f (c ∷ r) =
+    scale-step (2 ^ w) k (f c) (lanes w f r) ∙ ap (λ t. k * f c + 2 ^ w * t) (lanes-scale w k f r)
+
+pub lanes-ext : (w n : ℕ) (f g : ℕ → ℕ) → ((c : ℕ) → c < n → f c ≡ g c) → (l : List ℕ) → Below n l
+    → lanes w f l ≡ lanes w g l
+lanes-ext w n f g same [] _ = refl
+lanes-ext w n f g same (c ∷ r) (h, hs) =
+    both (λ a t. a + 2 ^ w * t) (same c h) (lanes-ext w n f g same r hs)
+
+sub-step : (m a b x y : ℕ) → b ≤ a → y ≤ x → (a + m * x) - (b + m * y) ≡ a - b + m * (x - y)
+sub-step m a b x y ha hx = grind
+
+lanes-le : (w n : ℕ) (f g : ℕ → ℕ) → ((c : ℕ) → c < n → g c ≤ f c) → (l : List ℕ) → Below n l
+    → lanes w g l ≤ lanes w f l
+lanes-le w n f g h [] _ = omega
+lanes-le w n f g h (c ∷ r) (hc, hs) =
+    let one : g c ≤ f c = h c hc in
+    let more : lanes w g r ≤ lanes w f r = lanes-le w n f g h r hs in
+    grind
+
+pub lanes-sub : (w n : ℕ) (f g : ℕ → ℕ) → ((c : ℕ) → c < n → g c ≤ f c) → (l : List ℕ) → Below n l
+    → lanes w f l - lanes w g l ≡ lanes w (λ c. f c - g c) l
+lanes-sub w n f g h [] _ = refl
+lanes-sub w n f g h (c ∷ r) (hc, hs) =
+    sub-step (2 ^ w) (f c) (g c) (lanes w f r) (lanes w g r) (h c hc) (lanes-le w n f g h r hs)
+      ∙ ap (λ t. f c - g c + 2 ^ w * t) (lanes-sub w n f g h r hs)
+
+-- ---- Words of eight bytes, all below n
+
+abbrev pub Eight : ℕ → List ℕ → Type 0
+Eight n l = Below n l × (length l ≡ 8) × (lanes 8 (λ _. 1) l ≡ ONES)
+
+-- X holds f of each element of l.
+abbrev pub Holds : List ℕ → (ℕ → ℕ) → ℕ → Type 0
+Holds l f x = x ≡ lanes 8 f l
+
+-- f of a number below n is below k.
+abbrev pub Under : (n k : ℕ) → (ℕ → ℕ) → Type 0
+Under n k f = (c : ℕ) → c < n → f c < k
+
+lanes-lt : (n : ℕ) (f : ℕ → ℕ) → Under n 256 f → (l : List ℕ) → Below n l → lanes 8 f l < 256 ^ length l
+lanes-lt n f h [] _ = omega
+lanes-lt n f h (c ∷ r) (hc, hs) =
+    let one : f c < 256 = h c hc in
+    let more : lanes 8 f r < 256 ^ length r = lanes-lt n f h r hs in
+    grind
+
+pub fits : (n : ℕ) (f : ℕ → ℕ) → Under n 256 f → (l : List ℕ) → Eight n l → lanes 8 f l < 2 ^ 64
+fits n f h l e = subst (λ k. lanes 8 f l < 256 ^ k) e.1 (lanes-lt n f h l e.0)
+
+pub mod-small : (x m : ℕ) → x < m → x % m ≡ x
+mod-small x m h = grind
+
+pub mod_of : (n : ℕ) (f : ℕ → ℕ) → Under n 256 f → (l : List ℕ) → Eight n l
+    → lanes 8 f l % 2 ^ 64 ≡ lanes 8 (λ c. f c % 2 ^ 8) l
+mod_of n f h l e =
+    mod-small _ _ (fits n f h l e)
+      ∙ lanes-ext 8 n f (λ c. f c % 2 ^ 8) (λ c hc. flip (mod-small (f c) (2 ^ 8) (h c hc))) l e.0
+
+pub holds-const : (n k : ℕ) (l : List ℕ) → Eight n l → Holds l (λ _. k * 1) (k * ONES)
+holds-const n k l e = ap (λ t. k * t) (flip e.2) ∙ lanes-scale 8 k (λ _. 1) l
+
+pub const-under : (n k : ℕ) → k < 256 → Under n 256 (λ _. k * 1)
+const-under n k h _ _ = omega
+
+pub holds-and : (n : ℕ) (l : List ℕ) → Eight n l → (f g : ℕ → ℕ) → Under n 256 f → Under n 256 g
+    → (x y : ℕ) → Holds l f x → Holds l g y → Holds l (λ c. bit_and (f c) (g c)) (bit_and x y)
+holds-and n l e f g hf hg x y p q = both bit_and p q ∙ lanes-and 8 n f g hf hg l e.0
+
+pub holds-or : (n : ℕ) (l : List ℕ) → Eight n l → (f g : ℕ → ℕ) → Under n 256 f → Under n 256 g
+    → (x y : ℕ) → Holds l f x → Holds l g y → Holds l (λ c. bit_or (f c) (g c)) (bit_or x y)
+holds-or n l e f g hf hg x y p q = both bit_or p q ∙ lanes-or 8 n f g hf hg l e.0
+
+pub holds-xor : (n : ℕ) (l : List ℕ) → Eight n l → (f g : ℕ → ℕ) → Under n 256 f → Under n 256 g
+    → (x y : ℕ) → Holds l f x → Holds l g y → Holds l (λ c. bit_xor (f c) (g c)) (bit_xor x y)
+holds-xor n l e f g hf hg x y p q = both bit_xor p q ∙ lanes-xor 8 n f g hf hg l e.0
+
+pub holds-add : (n : ℕ) (l : List ℕ) → Eight n l → (f g : ℕ → ℕ) → Under n 256 (λ c. f c + g c)
+    → (x y : ℕ) → Holds l f x → Holds l g y → Holds l (λ c. (f c + g c) % 2 ^ 8) ((x + y) % 2 ^ 64)
+holds-add n l e f g h x y p q =
+    ap (λ t. t % 2 ^ 64) (both (λ a b. a + b) p q ∙ lanes-add 8 f g l) ∙ mod_of n (λ c. f c + g c) h l e
+
+wrap-sub : (m x y : ℕ) → y ≤ x → x < m → (x + m - y) % m ≡ x - y
+wrap-sub m x y h k = let s : x + m - y ≡ x - y + m * 1 = omega in ap (λ t. t % m) s ∙ mod-lane m (x - y) 1 omega
+
+pub holds-sub : (n : ℕ) (l : List ℕ) → Eight n l → (f g : ℕ → ℕ) → Under n 256 f → ((c : ℕ) → c < n → g c ≤ f c)
+    → (x y : ℕ) → Holds l f x → Holds l g y → Holds l (λ c. (f c + 2 ^ 8 - g c) % 2 ^ 8) ((x + 2 ^ 64 - y) % 2 ^ 64)
+holds-sub n l e f g hf le x y p q =
+    both (λ a b. (a + 2 ^ 64 - b) % 2 ^ 64) p q
+      ∙ (wrap-sub (2 ^ 64) (lanes 8 f l) (lanes 8 g l) (lanes-le 8 n f g le l e.0) (fits n f hf l e)
+      ∙ (lanes-sub 8 n f g le l e.0
+      ∙ lanes-ext 8 n (λ c. f c - g c) (λ c. (f c + 2 ^ 8 - g c) % 2 ^ 8)
+          (λ c hc. flip (wrap-sub (2 ^ 8) (f c) (g c) (le c hc) (hf c hc))) l e.0))
+
+-- ---- Marks: bytes that are 0 or 128
+
+abbrev pub Marks : ℕ → (ℕ → ℕ) → Type 0
+Marks n f = (c : ℕ) → c < n → (f c ≡ 0) ⊎ (f c ≡ 128)
+
+pub mark_of : (x : ℕ) → (bit_and x 128 ≡ 0) ⊎ (bit_and x 128 ≡ 128)
+mark_of x = grind (bit_and-two-pow 7 x)
+
+pub marks-top : (n : ℕ) → Marks n (λ c. bit_and c (128 * 1))
+marks-top n c _ = mark_of c
+
+pub marks-under : (n : ℕ) (f : ℕ → ℕ) → Marks n f → Under n 256 f
+marks-under n f h c hc = elim (h c hc) [ inl z ↦ omega z | inr z ↦ omega z ]
+
+pub marks-eighth : (n : ℕ) (f : ℕ → ℕ) → Marks n f → (c : ℕ) → c < n → f c ≡ 128 * (f c / 128)
+marks-eighth n f h c hc = elim (h c hc) [ inl z ↦ omega z | inr z ↦ omega z ]
+
+div-scaled : (a : ℕ) → 128 * a / 128 ≡ a
+div-scaled a = omega
+
+pub holds-down : (n : ℕ) (l : List ℕ) → Eight n l → (f : ℕ → ℕ) → Marks n f
+    → (x : ℕ) → Holds l f x → Holds l (λ c. f c / 128) (x / 128)
+holds-down n l e f h x p =
+    ap (λ t. t / 128)
+      (p ∙ (lanes-ext 8 n f (λ c. 128 * (f c / 128)) (marks-eighth n f h) l e.0
+         ∙ flip (lanes-scale 8 128 (λ c. f c / 128) l)))
+      ∙ div-scaled _
+
+-- ---- The pieces of specs/Words.antt
+
+pub holds-sum : (n : ℕ) (l : List ℕ) → Eight n l → (f : ℕ → ℕ) → Under n 128 f → (a : ℕ) → a ≤ 128
+    → (x : ℕ) → Holds l f x → Holds l (λ c. (f c + a * 1) % 2 ^ 8) ((x + a * ONES) % 2 ^ 64)
+holds-sum n l e f h a ha x p =
+    holds-add n l e f (λ _. a * 1) (λ c hc. let k : f c < 128 = h c hc in omega) x (a * ONES) p (holds-const n a l e)
+
+pub rem-under : (n : ℕ) (f : ℕ → ℕ) → Under n 256 (λ c. f c % 2 ^ 8)
+rem-under n f c _ = omega
+
+pub holds-reach : (n : ℕ) (l : List ℕ) → Eight n l → (f : ℕ → ℕ) → Under n 128 f → (a : ℕ) → a ≤ 128
+    → (x : ℕ) → Holds l f x → Holds l (λ c. reach 1 (2 ^ 8) (f c) a) (reach ONES (2 ^ 64) x a)
+holds-reach n l e f h a ha x p =
+    holds-and n l e (λ c. (f c + a * 1) % 2 ^ 8) (λ _. 128 * 1) (rem-under n _) (const-under n 128 omega) _ _
+      (holds-sum n l e f h a ha x p) (holds-const n 128 l e)
+
+pub marks-reach : (n : ℕ) (f : ℕ → ℕ) (a : ℕ) → Marks n (λ c. reach 1 (2 ^ 8) (f c) a)
+marks-reach n f a c _ = mark_of _
+
+pub holds-range : (n : ℕ) (l : List ℕ) → Eight n l → (f : ℕ → ℕ) → Under n 128 f → (a b : ℕ) → a ≤ 128 → b ≤ 128
+    → (x : ℕ) → Holds l f x → Holds l (λ c. range 1 (2 ^ 8) (f c) a b) (range ONES (2 ^ 64) x a b)
+holds-range n l e f h a b ha hb x p =
+    holds-and n l e (λ c. bit_xor ((f c + a * 1) % 2 ^ 8) ((f c + b * 1) % 2 ^ 8)) (λ _. 128 * 1)
+      (λ c hc. bit_xor-lt-two-pow 8 ((f c + a * 1) % 2 ^ 8) ((f c + b * 1) % 2 ^ 8) omega omega) (const-under n 128 omega) _ _
+      (holds-xor n l e _ _ (rem-under n _) (rem-under n _) _ _
+        (holds-sum n l e f h a ha x p) (holds-sum n l e f h b hb x p))
+      (holds-const n 128 l e)
+
+pub marks-range : (n : ℕ) (f : ℕ → ℕ) (a b : ℕ) → Marks n (λ c. range 1 (2 ^ 8) (f c) a b)
+marks-range n f a b c _ = mark_of _
+
+pub holds-fill : (n : ℕ) (l : List ℕ) → Eight n l → (f : ℕ → ℕ) → Marks n f → (k : ℕ) → k < 256
+    → (x : ℕ) → Holds l f x → Holds l (λ c. fill 1 (2 ^ 8) (f c) k) (fill ONES (2 ^ 64) x k)
+holds-fill n l e f h k hk x p =
+    holds-and n l e (λ c. (f c + 2 ^ 8 - f c / 128) % 2 ^ 8) (λ _. k * 1) (rem-under n _) (const-under n k hk) _ _
+      (holds-sub n l e f (λ c. f c / 128) (marks-under n f h) (λ c _. omega) x (x / 128) p (holds-down n l e f h x p))
+      (holds-const n k l e)
+
+pub fill-le : (r k : ℕ) → fill 1 (2 ^ 8) r k ≤ k
+fill-le r k = let h : fill 1 (2 ^ 8) r k ≤ k * 1 = bit_and-le_right _ _ in omega
+
+pub or-under : (n j : ℕ) (f g : ℕ → ℕ) → Under n (2 ^ j) f → Under n (2 ^ j) g → Under n (2 ^ j) (λ c. bit_or (f c) (g c))
+or-under n j f g hf hg c hc = bit_or-lt-two-pow j _ _ (hf c hc) (hg c hc)
+
+pub fill-under : (n : ℕ) (f : ℕ → ℕ) (k : ℕ) → k < 64 → Under n 64 (λ c. fill 1 (2 ^ 8) (f c) k)
+fill-under n f k h c _ = let le = fill-le (f c) k in omega
+
+pub widen : (n : ℕ) (f : ℕ → ℕ) (j k : ℕ) → j ≤ k → Under n j f → Under n k f
+widen n f j k h u c hc = let lt : f c < j = u c hc in omega
+
+pub low-under : (n : ℕ) → Under n 128 (λ c. bit_and c (127 * 1))
+low-under n c _ = let le : bit_and c 127 ≤ 127 = bit_and-le_right c 127 in omega
+
+pub holds-low : (l : List ℕ) → Eight 256 l → (x : ℕ) → Holds l (λ c. c) x
+    → Holds l (λ c. bit_and c (127 * 1)) (bit_and x (127 * ONES))
+holds-low l e x p =
+    holds-and 256 l e (λ c. c) (λ _. 127 * 1) (λ c h. h) (const-under 256 127 omega) _ _ p (holds-const 256 127 l e)

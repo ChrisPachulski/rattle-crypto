@@ -1,0 +1,13 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.crypto_ct.crate.given use eq-given
+from native.List use length, take
+from RattleGenerated.Prelude use ℕ, ◌-◌, ◌≡◌, ◌≤◌, ◌↔◌
+
+-- No difference so far means that the parts read so far are equal.
+abbrev pub eq {𝓁} : eq-given {𝓁, _}
+eq = record {
+  loop-i = λ now. (now.i ≤ length now.a.now) × (now.differ ≡ 0 ↔ take now.i now.a.now ≡ take now.i now.b.now);
+  loop-i-measure = λ now. length now.a - now.i;
+}

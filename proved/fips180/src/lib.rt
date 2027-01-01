@@ -1,0 +1,4 @@
+//! FIPS 180-4's SHA-256, RFC 2104's HMAC and RFC 5869's HKDF as specifications, in `specs/`. This
+//! crate has no code.
+
+#![targets("x86_64-linux")]

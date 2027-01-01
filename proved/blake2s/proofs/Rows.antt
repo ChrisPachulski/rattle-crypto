@@ -1,0 +1,108 @@
+-- Rows of four words, and vectors made of them: lemmas that cite no goal.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.crypto_blake2s.specs use add, add3, at, each, xor_rotate
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.core.specs.Sequences.Slice.Nested use rows
+from Rattle.crypto_rfc7693.specs.Blake2s use initial, iv, rotr, round, rounds, sigma, words
+from Rattle.crypto_rfc7693.specs.Lemmas.Mixing use round_with
+from std.Bool use Bool, false, true
+from std.Logic use inl, inr, ◌⊎◌
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length, replicate, take, take_of_length-le
+from std.List use List, [], map, zip_with, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- A list of four is its four elements.
+pub four : (l : List ℕ) → length l ≡ 4 → l ≡ [ at l 0, at l 1, at l 2, at l 3 ]
+four (a ∷ b ∷ c ∷ d ∷ []) _ = refl
+four [] is = absurd omega
+four (a ∷ []) is = absurd omega
+four (a ∷ b ∷ []) is = absurd omega
+four (a ∷ b ∷ c ∷ []) is = absurd omega
+four (a ∷ b ∷ c ∷ d ∷ e ∷ l) is = absurd omega
+
+eight_more : (l : List ℕ) → length l ≡ 8
+    → l ≡ [ at l 0, at l 1, at l 2, at l 3, at l 4, at l 5, at l 6, at l 7 ]
+eight_more (a ∷ b ∷ c ∷ d ∷ l) is =
+    let rest : l ≡ [ at l 0, at l 1, at l 2, at l 3 ] = four l omega in
+    λ j. a ∷ b ∷ c ∷ d ∷ rest j
+eight_more [] is = absurd omega
+eight_more (a ∷ []) is = absurd omega
+eight_more (a ∷ b ∷ []) is = absurd omega
+eight_more (a ∷ b ∷ c ∷ []) is = absurd omega
+
+-- A list of eight is its eight elements.
+pub eight : (l : List ℕ) → length l ≡ 8 → l ≡ [ at l 0, at l 1, at l 2, at l 3, at l 4, at l 5, at l 6, at l 7 ]
+eight = eight_more
+
+pub read : (l : List ℕ) (i v : ℕ) → get_elem? l i ≡ some v → get_or l i 0 ≡ v
+read l i v is = grind only (is, get_elem?-eq-get_or l 0 (at_bound l i is))
+
+pub each-is : (f : ℕ → ℕ → ℕ) (a b : List ℕ) → length a ≡ 4 → length b ≡ 4 → zip_with f a b ≡ each f a b
+unfolding zip_with
+each-is f a b la lb = ap₂ (zip_with f) (four a la) (four b lb)
+
+pub add3-is : (a b x : List ℕ) → length a ≡ 4 → length b ≡ 4 → length x ≡ 4
+    → zip_with (λ x y. (x + y) % 2 ^ 32) (zip_with (λ x y. (x + y) % 2 ^ 32) a b) x ≡ add3 a b x
+add3-is a b x la lb lx =
+    let sum = λ (x y : ℕ). (x + y) % 2 ^ 32 in
+    ap (λ l. zip_with sum l x) (each-is sum a b la lb)
+      ∙ each-is sum (each sum a b) x refl lx
+      ∙ (λ j. [ three (at a 0) (at b 0) (at x 0) j, three (at a 1) (at b 1) (at x 1) j,
+                three (at a 2) (at b 2) (at x 2) j, three (at a 3) (at b 3) (at x 3) j ])
+  where
+    three : (a b x : ℕ) → ((a + b) % 2 ^ 32 + x) % 2 ^ 32 ≡ (a + b + x) % 2 ^ 32
+    three a b x = omega
+
+pub xor_rotate-is : (n : ℕ) (a b : List ℕ) → 0 < n → n < 32 → length a ≡ 4 → length b ≡ 4
+    → zip_with bit_xor
+        (zip_with (λ x y. x / 2 ^ (y % 32)) (zip_with bit_xor a b) (replicate 4 n))
+        (zip_with (λ x y. x * 2 ^ (y % 32) % 2 ^ 32) (zip_with bit_xor a b) (replicate 4 (32 - n)))
+      ≡ xor_rotate n a b
+unfolding rotr replicate zip_with
+xor_rotate-is n a b some_turn part la lb =
+    let low : n % 32 ≡ n = omega in
+    let high : (32 - n) % 32 ≡ 32 - n = omega in
+    rw (four a la, four b lb, low, high) refl
+
+-- ---- The vector v
+
+pub initial-rows : (h0 h1 h2 h3 h4 h5 h6 h7 t low high inverted : ℕ) (f : Bool)
+    → low ≡ t % 2 ^ 32
+    → high ≡ t / 2 ^ 32 % 2 ^ 32
+    → ((f ≡ true) × (inverted ≡ 0xffffffff)) ⊎ ((f ≡ false) × (inverted ≡ 0))
+    → [ h0, h1, h2, h3, h4, h5, h6, h7, 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        bit_xor 0x510e527f low, bit_xor 0x9b05688c high, bit_xor 0x1f83d9ab inverted, 0x5be0cd19 ]
+      ≡ initial [ h0, h1, h2, h3, h4, h5, h6, h7 ] t f
+unfolding initial
+initial-rows h0 h1 h2 h3 h4 h5 h6 h7 t low high inverted f is_low is_high (inl last) =
+    rw (is_low, is_high, last.0, last.1) refl
+initial-rows h0 h1 h2 h3 h4 h5 h6 h7 t low high inverted f is_low is_high (inr more) =
+    rw (is_low, is_high, more.0, more.1) refl
+
+-- A round takes the words that its row of SIGMA names.
+pub round-is : (m s v : List ℕ)
+    → round m s v ≡ round_with v
+        (get_or m (get_or s 0 0) 0) (get_or m (get_or s 1 0) 0) (get_or m (get_or s 2 0) 0) (get_or m (get_or s 3 0) 0)
+        (get_or m (get_or s 4 0) 0) (get_or m (get_or s 5 0) 0) (get_or m (get_or s 6 0) 0) (get_or m (get_or s 7 0) 0)
+        (get_or m (get_or s 8 0) 0) (get_or m (get_or s 9 0) 0) (get_or m (get_or s 10 0) 0) (get_or m (get_or s 11 0) 0)
+        (get_or m (get_or s 12 0) 0) (get_or m (get_or s 13 0) 0) (get_or m (get_or s 14 0) 0) (get_or m (get_or s 15 0) 0)
+unfolding round round_with
+round-is m s v = refl
+
+-- ---- The words of a block
+
+pub at_mapped : (f : List ℕ → ℕ) (l : List (List ℕ)) (i : ℕ) (x : List ℕ)
+    → get_elem? l i ≡ some x
+    → get_or (map f l) i 0 ≡ f x
+at_mapped f [] i x is = absurd cc
+at_mapped f (y ∷ l) zero x is = ap f cc
+at_mapped f (y ∷ l) (suc i) x is = at_mapped f l i x is
+
+pub block_rows : (block : List ℕ) → length block ≡ 64
+    → rows 4 (length block / 4) (take (length block / 4 * 4) block) ≡ rows 4 16 block
+block_rows block len =
+    ap (λ n. rows 4 (n / 4) (take (n / 4 * 4) block)) len
+      ∙ ap (rows 4 16) (take_of_length-le block {i = 64} omega)

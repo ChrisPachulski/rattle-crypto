@@ -1,0 +1,19 @@
+-- Written for rattle-crypto, 2027-01-01.
+
+-- The batches of sixteen blocks of key stream.
+from RattleGenerated.Prelude use ThisTarget
+mod Gcm {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌*◌
+from Rattle.crypto_aead.crate.given {𝓁} use gcm-impl-Construction-for-Gcm-KEY_LEN-ROUND_KEYS-apply_key_stream-given
+from Rattle.crypto_aead.crate.proofs.Masks {𝓁} use Masks
+from Rattle.crypto_aead.specs.Algorithms use aes_gcm
+
+abbrev pub gcm-impl-Construction-for-Gcm-KEY_LEN-ROUND_KEYS-apply_key_stream :
+    (generics : _) → gcm-impl-Construction-for-Gcm-KEY_LEN-ROUND_KEYS-apply_key_stream-given {0} generics
+gcm-impl-Construction-for-Gcm-KEY_LEN-ROUND_KEYS-apply_key_stream generics = record {
+  loop-batch = λ now.
+      Masks (aes_gcm.stream now.self.now now.nonce.now) 256 0 now.batch-iterator-initial.source.rest now.batch-iterator;
+  loop-index = λ now.
+      Masks (aes_gcm.stream now.self.now now.nonce.now) 16 (256 * now.batch) now.index-iterator-initial.source.rest
+        now.index-iterator;
+}

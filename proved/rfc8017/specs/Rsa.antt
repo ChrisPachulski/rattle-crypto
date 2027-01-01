@@ -1,0 +1,81 @@
+-- RFC 8017 (PKCS #1 v2.2, November 2016): verifying RSASSA-PKCS1-v1_5 signatures, with SHA-256.
+--
+-- This is the specification that the contract of `crypto_rsa::verify` cites. Each definition
+-- follows the section of the RFC that its comment names, with the RFC's names.
+--
+-- Octet strings are `List ℕ` of numbers below 256, the first octet first, as the RFC writes
+-- them. Integers are natural numbers, of any size. Where the RFC outputs an error and stops, the
+-- function here gives `none`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from native.Bool use leb, ltb
+from native.List use length, replicate
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+from Rattle.crypto_fips180.specs.Sha256 use max_input_length, sha256
+
+-- §4.1, I2OSP (x, xLen): "1. If x >= 256^xLen, output "integer too large" and stop. 2. Write the
+-- integer x in its unique xLen-digit representation in base 256 [..]. 3. Let the octet X_i have
+-- the integer value x_(xLen-i) for 1 <= i <= xLen. Output the octet string X = X_1 X_2 ...
+-- X_xLen." The digit x_j, the one that counts 256^j, is x / 256^j % 256.
+abbrev pub digits : (x xLen : ℕ) → List ℕ
+digits x zero = []
+digits x (suc j) = x / 256 ^ j % 256 ∷ digits x j
+
+abbrev pub I2OSP : (x xLen : ℕ) → Option (List ℕ)
+I2OSP x xLen = cond (ltb x (256 ^ xLen)) (some (digits x xLen)) none
+
+-- §4.2, OS2IP (X): "1. Let X_1 X_2 ... X_xLen be the octets of X from first to last, and let
+-- x_(xLen-i) be the integer value of the octet X_i for 1 <= i <= xLen. 2. Let x = x_(xLen-1)
+-- 256^(xLen-1) + x_(xLen-2) 256^(xLen-2) + ... + x_1 256 + x_0."
+abbrev pub OS2IP : (X : List ℕ) → ℕ
+OS2IP [] = 0
+OS2IP (X_1 ∷ X) = X_1 * 256 ^ length X + OS2IP X
+
+-- §5.2.2, RSAVP1 ((n, e), s): "1. If the signature representative s is not between 0 and n - 1,
+-- output "signature representative out of range" and stop. 2. Let m = s^e mod n."
+abbrev pub RSAVP1 : (n e s : ℕ) → Option ℕ
+RSAVP1 n e s = cond (ltb s n) (some (s ^ e % n)) none
+
+-- §9.2, note 1: for SHA-256, the DER encoding T of the DigestInfo value is "(0x)30 31 30 0d 06 09
+-- 60 86 48 01 65 03 04 02 01 05 00 04 20 || H".
+abbrev pub sha256_prefix : List ℕ
+sha256_prefix = [
+  0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01,
+  0x05, 0x00, 0x04, 0x20
+]
+
+abbrev pub digest_info : (M : List ℕ) → List ℕ
+digest_info M = sha256_prefix ++ sha256 M
+
+-- §9.2, EMSA-PKCS1-v1_5-ENCODE (M, emLen), with Hash = SHA-256. "1. Apply the hash function to the
+-- message M to produce a hash value H: H = Hash(M). If the hash function outputs "message too
+-- long", output "message too long" and stop. 2. [T, as above.] 3. If emLen < tLen + 11, output
+-- "intended encoded message length too short" and stop. 4. Generate an octet string PS consisting
+-- of emLen - tLen - 3 octets with hexadecimal value 0xff. [..] 5. Concatenate PS, the DER
+-- encoding T, and other padding to form the encoded message EM as EM = 0x00 || 0x01 || PS ||
+-- 0x00 || T. 6. Output EM."
+abbrev pub EMSA_PKCS1_v1_5_ENCODE : (M : List ℕ) (emLen : ℕ) → Option (List ℕ)
+EMSA_PKCS1_v1_5_ENCODE M emLen =
+    let T = digest_info M in
+    let PS = replicate (emLen - length T - 3) 0xff in
+    cond (leb (length M) max_input_length)
+      (cond (ltb emLen (length T + 11)) none (some ([ 0x00, 0x01 ] ++ PS ++ [ 0x00 ] ++ T)))
+      none
+
+-- §8.2.2, RSASSA-PKCS1-V1_5-VERIFY ((n, e), M, S), where the modulus n is given by its k octets:
+-- what has to hold for the output "valid signature".
+--   1. "If the length of the signature S is not k octets, output "invalid signature"".
+--   2. a. s = OS2IP (S). b. m = RSAVP1 ((n, e), s). c. EM = I2OSP (m, k). An error in b or c is
+--      an "invalid signature".
+--   3. EM' = EMSA-PKCS1-V1_5-ENCODE (M, k).
+--   4. "If they are the same, output "valid signature"".
+pub record Valid (n e M S : List ℕ) : Type 0 where
+  pub length_checking : length S ≡ length n
+  pub m : ℕ
+  pub verification : RSAVP1 (OS2IP n) (OS2IP e) (OS2IP S) ≡ some m
+  pub EM : List ℕ
+  pub conversion : I2OSP m (length n) ≡ some EM
+  pub encoding : EMSA_PKCS1_v1_5_ENCODE M (length n) ≡ some EM

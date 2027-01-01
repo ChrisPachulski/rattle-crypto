@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# AES-256-GCM in place, over the AES-256-GCM of //proved/aead.
+rattle_library(
+    name = "crypto_gcm",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//proved/aead:crypto_aead",
+        "@rattle//library/std",
+    ],
+)

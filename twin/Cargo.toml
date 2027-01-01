@@ -1,0 +1,8 @@
+[package]
+name = "rattle_crypto_core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT AND Apache-2.0"
+publish = false
+description = "The cores of rattle_crypto for cargo: proved/ without its contracts"

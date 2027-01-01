@@ -1,0 +1,126 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Hex ⦃this_target : ThisTarget⦄ where
+
+-- Hex digits: src/hex.rt.
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from RattleLanguage.Target use address_space
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_at, take_written
+use Rattle.crypto_ids.crate.needs as needs
+from Rattle.crypto_ids.crate.proofs.Texts use
+    at_hex, digit_of_value, hex-append, hex-injective, length-hex, mapped, value_of_digit, write_two
+from Rattle.crypto_ids.specs use AllBytes, digit, hex, lower, lower_byte, value
+from native.List use
+    drop, drop-drop, get_elem?-eq-get_or, get_or, length, length-drop, length-take_of_le, lengths, set, take,
+    take_of_length-le
+from RattleGenerated.Prelude use Some
+from std.Bool use false
+from std.List use List, [], append_assoc, map-append, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub hex-write_hex-loop-i-preserved {𝓁} : needs.hex-write_hex-loop-i-preserved-goal {𝓁}
+hex-write_hex-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let u = known.args.upper in
+    let bytes = known.args.bytes.now in
+    let old = known.args.out.old in
+    let b = known.element-bytes.value in
+    let front = hex u (take i bytes) in
+    let x = known.digit-out.result in
+    let y = known.digit-out-2.result in
+    let below : suc i ≤ length bytes = omega (known.loop-i-test.is, known.len-3.ensures.value) in
+    let room : 2 * length bytes ≤ length old =
+      omega (known.if-len-len.is, known.len.ensures.value, known.len-2.ensures.value) in
+    let len : length front ≡ 2 * i =
+      length-hex u (take i bytes) ∙ ap (λ n. 2 * n) (length-take_of_le i bytes omega) in
+    let next : (i + 1) % address_space known.target ≡ suc i = grind_qf in
+    let rest : drop 2 (drop (2 * i) old) ≡ drop (2 * suc i) old =
+      let n : 2 * i + 2 ≡ 2 * suc i = omega in drop-drop 2 (2 * i) old ∙ ap (λ n. drop n old) n in
+    let digits : front ++ x ∷ y ∷ [] ≡ hex u (take (suc i) bytes) =
+      (λ j. front ++ known.digit-out.ensures.value j ∷ known.digit-out-2.ensures.value j ∷ [])
+        ∙ sym (ap (hex u) (take_at bytes i known.element-bytes.is) ∙ hex-append u (take i bytes) [ b ]) in
+    rw next (
+      ap (λ l. set (set l (2 * i) x) (2 * i + 1) y) known.loop-i.invariant
+        ∙ write_two front (drop (2 * i) old) (2 * i) x y len (omega (length-drop (2 * i) old, room, below))
+        ∙ ap₂ (λ a b. a ++ b) digits rest)
+
+pub hex-write_hex-returns-clause-digits {𝓁} : needs.hex-write_hex-returns-clause-digits-goal {𝓁}
+hex-write_hex-returns-clause-digits known _ =
+    let bytes = known.args.bytes.now in
+    let all : known.loop-i.i ≡ length bytes = omega (known.len-3.ensures.value, known.loop-i-test.is) in
+    known.end-out ∙ known.loop-i.invariant
+      ∙ ap (λ n. hex known.args.upper (take n bytes) ++ drop (2 * n) known.args.out.old) all
+      ∙ ap (λ l. hex known.args.upper l ++ drop (2 * length bytes) known.args.out.old)
+          (take_of_length-le bytes {i = length bytes} omega)
+
+-- A digit that isn't one.
+no_digit : (c b : ℕ) → b < 16 → 15 < value c → lower_byte c ≡ digit false b → ⊥
+no_digit c b small large is = omega (value_of_digit c b small is, large)
+
+pub hex-read_hex32-returns-then-low-gt15-clause-every {𝓁} : needs.hex-read_hex32-returns-then-low-gt15-clause-every-goal {𝓁}
+hex-read_hex32-returns-then-low-gt15-clause-every known id bytes is =
+    let i = known.loop-i.i in
+    let t = known.args.text.now in
+    let b = get_or id i 0 in
+    let below : i < length id = omega (bytes.0, known.loop-i-test.is) in
+    let small : b < 256 = bytes.1 i below in
+    let digits = at_hex id i below in
+    absurd (elim known.after-if-high-gt15-2.branch [
+    | inl way ↦ no_digit known.element-text.value (b / 16) (omega only small)
+        (omega (way.if-high-gt15.is, known.value-high.ensures.value))
+        (sym (mapped lower_byte t (2 * i) _ known.element-text.is) ∙ ap (λ l. get_or l (2 * i) 0) is ∙ digits.0)
+    | inr way ↦ no_digit known.element-text-2.value (b % 16) omega
+        (omega (way.if-low-gt15.is, known.value-low.ensures.value))
+        (sym (mapped lower_byte t (2 * i + 1) _ known.element-text-2.is) ∙ ap (λ l. get_or l (2 * i + 1) 0) is
+          ∙ digits.1)
+    ])
+
+pub hex-read_hex32-loop-i-preserved {𝓁} : needs.hex-read_hex32-loop-i-preserved-goal {𝓁}
+hex-read_hex32-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let t = known.args.text.now in
+    let id = known.loop-i.id in
+    let c = known.element-text.value in
+    let d = known.element-text-2.value in
+    let high = known.value-high.result in
+    let low = known.value-low.result in
+    let next : (i + 1) % address_space known.target ≡ suc i = grind_qf in
+    let two : 2 * suc i ≡ suc (suc (2 * i)) = omega in
+    let one : 2 * i + 1 ≡ suc (2 * i) = omega in
+    let text : take (2 * suc i) t ≡ take (2 * i) t ++ c ∷ d ∷ [] =
+      ap (λ n. take n t) two
+        ∙ take_at t (suc (2 * i)) (rw one at known.element-text-2.is)
+        ∙ ap (λ l. l ++ [ d ]) (take_at t (2 * i) known.element-text.is)
+        ∙ grind append_assoc in
+    let small : value c < 16 = omega (known.value-high.ensures.value, known.if-high-gt15.is) in
+    let less : value d < 16 = omega (known.value-low.ensures.value, known.if-low-gt15.is) in
+    let first : lower_byte c ≡ digit false ((high * 16 + low) / 16) =
+      let n : value c ≡ (high * 16 + low) / 16 =
+        omega (known.value-high.ensures.value, known.if-low-gt15.is) in
+      digit_of_value c small ∙ ap (digit false) n in
+    let second : lower_byte d ≡ digit false ((high * 16 + low) % 16) =
+      let n : value d ≡ (high * 16 + low) % 16 =
+        omega (known.value-low.ensures.value, known.if-low-gt15.is) in
+      digit_of_value d less ∙ ap (digit false) n in
+    let inside : i < length id = omega (known.ranges-loop-i.id-length, known.loop-i-test.is) in
+    rw next (
+      ap lower text
+        ∙ map-append lower_byte (take (2 * i) t) (c ∷ d ∷ [])
+        ∙ (λ j. known.loop-i.invariant j ++ first j ∷ second j ∷ [])
+        ∙ sym (ap (hex false) (take_written id i (high * 16 + low) inside)
+          ∙ hex-append false (take i id) [ high * 16 + low ]))
+
+pub hex-read_hex32-returns-clause-every {𝓁} : needs.hex-read_hex32-returns-clause-every-goal {𝓁}
+hex-read_hex32-returns-clause-every known id bytes is =
+    let t = known.args.text.now in
+    let made = known.loop-i.id in
+    let all : known.loop-i.i ≡ 16 = omega in
+    let len = known.ranges-loop-i.id-length in
+    let whole : lower t ≡ hex false made =
+      ap lower (sym (take_of_length-le t {i = 32} (omega known.ranges.text-length)))
+        ∙ rw all at known.loop-i.invariant
+        ∙ ap (hex false) (take_of_length-le made {i = 16} (omega len)) in
+    let made_bytes : AllBytes made =
+      λ i below. known.ranges-loop-i.id-items i (get_or made i 0) (get_elem?-eq-get_or made 0 below) in
+    ap (λ l. Some l) (hex-injective made id made_bytes bytes.1 (sym whole ∙ is))

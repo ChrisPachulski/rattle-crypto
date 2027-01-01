@@ -1,0 +1,234 @@
+-- Facts that the answers in proofs/ cite: slices, stored words, and one turn of each loop.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use
+    drop-eq-get_or-cons, drop-take, get_elem?, get_elem?-eq-get_or, get_or, length-drop, length-take, take-append,
+    set, take-append_of_le, take-take, take_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, ◌∙◌
+from std.Path use sym as flip
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next, written_next
+from Rattle.crypto_base64.types use DecodeError, InvalidByte, Padding
+from Rattle.crypto_base64.specs.Rfc4648 use
+    Answer, Bytes, PAD, and_then, decode, decode_from, encode, group4, is_encoding, quad, stray, unless, val
+from Rattle.crypto_base64.specs.Words use
+    ONES, big_endian, body, close_gaps, ends, high_bytes, little_endian, low_bytes, of_be, of_le, spread,
+    symbols_raw, values_raw, wrongs_raw
+from Rattle.crypto_base64.specs.Lemmas.Exact use decode-exact
+from Rattle.crypto_base64.specs.Lemmas.Groups use and_then-assoc, bytes-of, bytes_at, chars, chars-of
+from Rattle.crypto_base64.specs.Lemmas.Steps use
+    body-step, decode-group, drop4, encode-step, high_bytes-snoc, low_bytes-snoc, stray-last, stray-none
+
+-- ---- Slices
+
+pub part-of : (l : List ℕ) (i m : ℕ) → drop i (take (i + m) l) ≡ take m (drop i l)
+part-of l i m = drop-take i (i + m) l ∙ ap (λ k. take k (drop i l)) omega
+
+pub part-length : (l : List ℕ) (i m : ℕ) → i + m ≤ length l → length (take m (drop i l)) ≡ m
+part-length l i m h = grind (length-take, length-drop)
+
+-- Of a list written from s on, as far as m after s.
+pub stored : (s m e : ℕ) (old new rest : List ℕ) → s ≤ e → e ≤ length old → m ≤ length new
+    → take (s + m) ((take s (take e old) ++ new) ++ rest) ≡ take s old ++ take m new
+stored s m e old new rest hs he hm =
+    let a = take s old in
+    let front : take s (take e old) ≡ a = take-take s e old ∙ ap (λ k. take k old) (let q : min s e ≡ s = omega in q) in
+    let la : length a ≡ s = length-take s old ∙ (let q : min s (length old) ≡ s = omega in q) in
+    let more : take (s + m) a ≡ a = take_of_length-le a {i = s + m} omega in
+    let left : s + m - length a ≡ m = omega in
+    ap (take (s + m)) (ap (λ t. (t ++ new) ++ rest) front ∙ append_assoc a new rest)
+      ∙ (take-append (s + m) a (new ++ rest)
+      ∙ (λ i. more i ++ take (left i) (new ++ rest))
+      ∙ ap (λ t. a ++ t) (take-append_of_le m new rest hm))
+
+-- ---- Eight characters or bytes
+
+at-most : (l : List ℕ) → Bytes l → (i : ℕ) → i < length l → get_or l i 0 < 256
+at-most l b i h = b i (get_or l i 0) (get_elem?-eq-get_or l 0 h)
+
+pub eight-from : (l : List ℕ) (i a b c d e f g h : ℕ)
+    → get_elem? l i ≡ Some a → get_elem? l (i + 1) ≡ Some b → get_elem? l (i + 2) ≡ Some c → get_elem? l (i + 3) ≡ Some d
+    → get_elem? l (i + 4) ≡ Some e → get_elem? l (i + 5) ≡ Some f → get_elem? l (i + 6) ≡ Some g → get_elem? l (i + 7) ≡ Some h
+    → take 8 (drop i l) ≡ [ a, b, c, d, e, f, g, h ]
+eight-from l i a b c d e f g h p0 p1 p2 p3 p4 p5 p6 p7 =
+    let s5 : i + 4 + 1 ≡ i + 5 = omega in
+    let s6 : i + 4 + 2 ≡ i + 6 = omega in
+    let s7 : i + 4 + 3 ≡ i + 7 = omega in
+    let back = drop4 l (i + 4) e f g h p4 (ap (get_elem? l) s5 ∙ p5) (ap (get_elem? l) s6 ∙ p6) (ap (get_elem? l) s7 ∙ p7) in
+    ap (take 8) (drop4 l i a b c d p0 p1 p2 p3 ∙ ap (λ t. a ∷ (b ∷ (c ∷ (d ∷ t)))) back)
+
+pub six-from : (l : List ℕ) (i a b c d e f : ℕ)
+    → get_elem? l i ≡ Some a → get_elem? l (i + 1) ≡ Some b → get_elem? l (i + 2) ≡ Some c → get_elem? l (i + 3) ≡ Some d
+    → get_elem? l (i + 4) ≡ Some e → get_elem? l (i + 5) ≡ Some f
+    → take 6 (drop i l) ≡ [ a, b, c, d, e, f ]
+six-from l i a b c d e f p0 p1 p2 p3 p4 p5 =
+    let s5 : i + 4 + 1 ≡ i + 5 = omega in
+    let back = drop_next l (i + 4) p4 ∙ ap (λ t. e ∷ t) (drop_next l (i + 4 + 1) (ap (get_elem? l) s5 ∙ p5)) in
+    ap (take 6) (drop4 l i a b c d p0 p1 p2 p3 ∙ ap (λ t. a ∷ (b ∷ (c ∷ (d ∷ t)))) back)
+
+-- The eight at i as `get_or`.
+there : (l : List ℕ) (i : ℕ) → i < length l → get_elem? l i ≡ Some (get_or l i 0)
+there l i h = get_elem?-eq-get_or l 0 h
+
+pub chars-at : (url : Bool) (l : List ℕ) (i : ℕ) → i + 8 ≤ length l → Bytes l
+    → chars (cond url 49 3 * ONES) (cond url 13 15 * ONES) (of_be (take 8 (drop i l))) ≡ encode url false (take 6 (drop i l))
+chars-at url l i h b =
+    let v = λ (k : ℕ). get_or l (i + k) 0 in
+    let lt : (k : ℕ) → k < 8 → get_or l (i + k) 0 < 256 = λ k hk. at-most l b (i + k) omega in
+    let g : (k : ℕ) → k < 8 → get_elem? l (i + k) ≡ Some (get_or l (i + k) 0) = λ k hk. there l (i + k) omega in
+    let g0 : get_elem? l i ≡ Some (get_or l i 0) = there l i omega in
+    let l0 : get_or l i 0 < 256 = at-most l b i omega in
+    let p = eight-from l i _ _ _ _ _ _ _ _ g0 (g 1 omega) (g 2 omega) (g 3 omega) (g 4 omega) (g 5 omega) (g 6 omega) (g 7 omega) in
+    let q = six-from l i _ _ _ _ _ _ g0 (g 1 omega) (g 2 omega) (g 3 omega) (g 4 omega) (g 5 omega) in
+    ap (λ t. chars (cond url 49 3 * ONES) (cond url 13 15 * ONES) (of_be t)) p
+      ∙ (chars-of url _ _ _ _ _ _ _ _ l0 (lt 1 omega) (lt 2 omega) (lt 3 omega) (lt 4 omega) (lt 5 omega) (lt 6 omega) (lt 7 omega)
+      ∙ (ap (λ t. quad url (get_or l i 0) (v 1) (v 2) ++ t) (flip (append-nil (quad url (v 3) (v 4) (v 5))))
+      ∙ flip (ap (encode url false) q)))
+
+pub bytes-from : (url : Bool) (l : List ℕ) (i : ℕ) → i + 8 ≤ length l → Bytes l
+    → wrongs_raw (ends url) (of_le (take 8 (drop i l))) ≡ 0
+    → body url (take 8 (drop i l)) ≡ Some (bytes_at url (of_le (take 8 (drop i l))))
+bytes-from url l i h b z =
+    let lt : (k : ℕ) → k < 8 → get_or l (i + k) 0 < 256 = λ k hk. at-most l b (i + k) omega in
+    let g : (k : ℕ) → k < 8 → get_elem? l (i + k) ≡ Some (get_or l (i + k) 0) = λ k hk. there l (i + k) omega in
+    let g0 : get_elem? l i ≡ Some (get_or l i 0) = there l i omega in
+    let l0 : get_or l i 0 < 256 = at-most l b i omega in
+    let p = eight-from l i _ _ _ _ _ _ _ _ g0 (g 1 omega) (g 2 omega) (g 3 omega) (g 4 omega) (g 5 omega) (g 6 omega) (g 7 omega) in
+    let q = bytes-of url _ _ _ _ _ _ _ _ l0 (lt 1 omega) (lt 2 omega) (lt 3 omega) (lt 4 omega) (lt 5 omega) (lt 6 omega) (lt 7 omega)
+          (ap (λ t. wrongs_raw (ends url) (of_le t)) (flip p) ∙ z) in
+    subst (λ t. body url t ≡ Some (bytes_at url (of_le t))) (flip p) q
+
+-- ---- The loops of src/block.rt
+
+pub words-turn : (url : Bool) (l ws : List ℕ) (k k1 w : ℕ) → k < length ws → 6 * k + 8 ≤ length l → Bytes l → k1 ≡ k + 1
+    → big_endian 8 w ≡ encode url false (take 6 (drop (6 * k) l))
+    → high_bytes (take k ws) ≡ encode url false (take (6 * k) l)
+    → high_bytes (take k1 (set ws k w)) ≡ encode url false (take (6 * k1) l)
+words-turn url l ws k k1 w hk hl b e p inv =
+    let m : 6 * k + 6 ≡ 6 * k1 = omega in
+    let z : 6 * k % 3 ≡ 0 = omega in
+    ap (λ j. high_bytes (take j (set ws k w))) e
+      ∙ (ap high_bytes (written_next ws k w hk)
+      ∙ (high_bytes-snoc (take k ws) w
+      ∙ ((λ i. inv i ++ p i)
+      ∙ (flip (encode-step url l (6 * k) 6 z omega)
+      ∙ ap (λ j. encode url false (take j l)) m))))
+
+pub gaps-turn : (url : Bool) (l ws : List ℕ) (k k1 w x : ℕ) → k < length ws → 8 * k + 8 ≤ length l → Bytes l → k1 ≡ k + 1
+    → x ≡ of_le (take 8 (drop (8 * k) l)) → w ≡ close_gaps (values_raw (ends url) x) → wrongs_raw (ends url) x ≡ 0
+    → body url (take (8 * k) l) ≡ Some (low_bytes (take k ws))
+    → body url (take (8 * k1) l) ≡ Some (low_bytes (take k1 (set ws k w)))
+gaps-turn url l ws k k1 w x hk hl b e px pw z inv =
+    let m : 8 * k1 ≡ 8 * k + 8 = omega in
+    let here = bytes-from url l (8 * k) hl b (ap (wrongs_raw (ends url)) (flip px) ∙ z) in
+    let same : bytes_at url (of_le (take 8 (drop (8 * k) l))) ≡ little_endian 6 w =
+          ap (bytes_at url) (flip px) ∙ ap (little_endian 6) (flip pw) in
+    ap (λ j. body url (take j l)) m
+      ∙ (body-step url l (8 * k) 8 (low_bytes (take k ws)) _ inv here
+      ∙ ap Some (ap (λ t. low_bytes (take k ws) ++ t) same
+          ∙ (flip (low_bytes-snoc (take k ws) w)
+          ∙ (ap low_bytes (flip (written_next ws k w hk)) ∙ ap (λ j. low_bytes (take j (set ws k w))) (flip e)))))
+
+next-words : (ws : List ℕ) (j j1 v : ℕ) → get_elem? ws j ≡ Some v → j1 ≡ j + 1 → take j1 ws ≡ take j ws ++ [ v ]
+next-words ws j j1 v e p = ap (λ k. take k ws) p ∙ take_next ws j e
+
+pub high-turn : (ws old new text rest : List ℕ) (j j1 v e : ℕ) → get_elem? ws j ≡ Some v → j1 ≡ j + 1 → e ≡ 8 * j + 8
+    → e ≤ length old → new ≡ big_endian 8 v
+    → text ≡ (take (8 * j) (take e old) ++ new) ++ rest
+    → take (8 * j) old ≡ high_bytes (take j ws) → take (8 * j1) text ≡ high_bytes (take j1 ws)
+high-turn ws old new text rest j j1 v e g p pe he pn pt inv =
+    let m : 8 * j1 ≡ 8 * j + 8 = omega in
+    let long : length new ≡ 8 = ap length pn in
+    (λ i. take (m i) (pt i))
+      ∙ (stored (8 * j) 8 e old new rest omega he omega
+      ∙ ((λ i. inv i ++ take 8 (pn i))
+      ∙ (flip (high_bytes-snoc (take j ws) v) ∙ ap high_bytes (flip (next-words ws j j1 v g p)))))
+
+pub low-turn : (ws old new text rest : List ℕ) (j j1 v e : ℕ) → get_elem? ws j ≡ Some v → j1 ≡ j + 1 → e ≡ 6 * j + 8
+    → e ≤ length old → new ≡ little_endian 8 v
+    → text ≡ (take (6 * j) (take e old) ++ new) ++ rest
+    → take (6 * j) old ≡ low_bytes (take j ws) → take (6 * j1) text ≡ low_bytes (take j1 ws)
+low-turn ws old new text rest j j1 v e g p pe he pn pt inv =
+    let m : 6 * j1 ≡ 6 * j + 6 = omega in
+    let long : length new ≡ 8 = ap length pn in
+    (λ i. take (m i) (pt i))
+      ∙ (stored (6 * j) 6 e old new rest omega he omega
+      ∙ ((λ i. inv i ++ take 6 (pn i))
+      ∙ (flip (low_bytes-snoc (take j ws) v) ∙ ap low_bytes (flip (next-words ws j j1 v g p)))))
+
+-- ---- The loops of src/lib.rt
+
+-- The encoder's invariant after m more bytes.
+pub encoded-more : (url : Bool) (l old out new text : List ℕ) (i i1 m : ℕ) → i % 3 ≡ 0 → i ≤ length l → i1 ≡ i + m
+    → out ≡ old ++ encode url false (take i l) → new ≡ out ++ text → text ≡ encode url false (take m (drop i l))
+    → new ≡ old ++ encode url false (take i1 l)
+encoded-more url l old out new text i i1 m hi hl pi inv pn pt =
+    let before = encode url false (take i l) in
+    pn ∙ ((λ k. inv k ++ pt k)
+      ∙ (append_assoc old before (encode url false (take m (drop i l)))
+      ∙ ap (λ t. old ++ t) (flip (encode-step url l i m hi hl) ∙ ap (λ j. encode url false (take j l)) (flip pi))))
+
+-- The first 8 * c characters of a text that holds the encoding of 6 * c bytes from i on.
+pub piece : (url : Bool) (l part text out : List ℕ) (i c : ℕ) → out ≡ drop 0 (take (8 * c) text)
+    → take (8 * c) text ≡ encode url false (take (6 * c) part) → part ≡ drop i (take (i + (6 * c + 2)) l)
+    → out ≡ encode url false (take (6 * c) (drop i l))
+piece url l part text out i c po pt pp =
+    let low : min (6 * c) (6 * c + 2) ≡ 6 * c = omega in
+    po ∙ (pt ∙ ap (encode url false)
+      (ap (take (6 * c)) (pp ∙ part-of l i (6 * c + 2))
+        ∙ (take-take (6 * c) (6 * c + 2) (drop i l) ∙ ap (λ k. take k (drop i l)) low)))
+
+-- The decoder's invariant, with other names.
+pub renamed : (url : Bool) (mode : Padding) (l out out1 : List ℕ) (i i1 : ℕ) (whole : Answer) → out1 ≡ out → i1 ≡ i
+    → whole ≡ and_then (Ok out) (decode_from url mode i (drop i l))
+    → whole ≡ and_then (Ok out1) (decode_from url mode i1 (drop i1 l))
+renamed url mode l out out1 i i1 whole p q inv =
+    inv ∙ (λ k. and_then (Ok (flip p k)) (decode_from url mode (flip q k) (drop (flip q k) l)))
+
+pub group-turn : (url : Bool) (mode : Padding) (l : List ℕ) (i c0 c1 c2 c3 : ℕ) (out : List ℕ) (whole g : Answer)
+    → i + 4 < length l
+    → get_elem? l i ≡ Some c0 → get_elem? l (i + 1) ≡ Some c1 → get_elem? l (i + 2) ≡ Some c2 → get_elem? l (i + 3) ≡ Some c3
+    → g ≡ group4 url i c0 c1 c2 c3
+    → whole ≡ and_then (Ok out) (decode_from url mode i (drop i l))
+    → whole ≡ and_then (and_then (Ok out) g) (decode_from url mode (i + 4) (drop (i + 4) l))
+group-turn url mode l i c0 c1 c2 c3 out whole g h h0 h1 h2 h3 p inv =
+    inv ∙ (ap (and_then (Ok out)) (decode-group url mode l i c0 c1 c2 c3 h h0 h1 h2 h3)
+      ∙ (and_then-assoc out (group4 url i c0 c1 c2 c3) _
+      ∙ ap (λ t. and_then (and_then (Ok out) t) (decode_from url mode (i + 4) (drop (i + 4) l))) (flip p)))
+
+-- ---- The whole answer
+
+pub no-stray : (url : Bool) (mode : Padding) (l : List ℕ) (r : Answer) → stray url 0 l ≡ None → r ≡ decode_from url mode 0 l
+    → r ≡ decode url mode l
+no-stray url mode l r s p = p ∙ ap (λ o. unless o (decode_from url mode 0 l)) (flip s)
+
+pub exact-of : (url : Bool) (mode : Padding) (l : List ℕ) (r : Answer) → r ≡ decode url mode l
+    → (x : List ℕ) → (r ≡ Ok x) ↔ is_encoding url mode x l
+exact-of url mode l r p x = subst (λ t. (t ≡ Ok x) ↔ is_encoding url mode x l) (flip p) (decode-exact url mode l x)
+
+stray-pad-at : (url : Bool) (n c : ℕ) → c ≡ 61 → None ≡ stray url n [ c ]
+stray-pad-at url n c h = subst (λ t. None ≡ stray url n [ t ]) (flip h) refl
+
+stray-none-at : (url : Bool) (n c : ℕ) → c ≢ 61 → val url c ≡ None → Some (InvalidByte n c) ≡ stray url n [ c ]
+stray-none-at url n c h e = let t : eqb c 61 ≡ false = grind in rw (t, e) refl
+
+stray-some-at : (url : Bool) (n c v : ℕ) → c ≢ 61 → val url c ≡ Some v → None ≡ stray url n [ c ]
+stray-some-at url n c v h e = let t : eqb c 61 ≡ false = grind in rw (t, e) refl
+
+pub stray-pad : (url : Bool) (l : List ℕ) (k c : ℕ) → length l % 4 ≡ 1 → suc k ≡ length l → get_elem? l k ≡ Some c
+    → c ≡ 61 → None ≡ stray url 0 l
+stray-pad url l k c h s e p = stray-pad-at url (0 + k) c p ∙ flip (stray-last url 0 l k c h s e)
+
+pub stray-bad : (url : Bool) (l : List ℕ) (k c : ℕ) → length l % 4 ≡ 1 → suc k ≡ length l → get_elem? l k ≡ Some c
+    → c ≢ 61 → val url c ≡ None → Some (InvalidByte k c) ≡ stray url 0 l
+stray-bad url l k c h s e p q =
+    let z : k ≡ 0 + k = omega in
+    ap (λ t. Some (InvalidByte t c)) z ∙ (stray-none-at url (0 + k) c p q ∙ flip (stray-last url 0 l k c h s e))
+
+pub stray-good : (url : Bool) (l : List ℕ) (k c v : ℕ) → length l % 4 ≡ 1 → suc k ≡ length l → get_elem? l k ≡ Some c
+    → c ≢ 61 → val url c ≡ Some v → None ≡ stray url 0 l
+stray-good url l k c v h s e p q = stray-some-at url (0 + k) c v p q ∙ flip (stray-last url 0 l k c h s e)

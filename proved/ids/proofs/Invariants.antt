@@ -1,0 +1,37 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.crypto_ids.crate.given use hex-read_hex32-given, hex-write_hex-given, ulid-decode-given, ulid-encode-given
+from Rattle.crypto_ids.specs use AllBytes, base32, hex, lower, upper
+from native.List use drop, length, take
+from std.Bool use false
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+-- The digits of the bytes so far are written.
+abbrev pub hex-write_hex {𝓁} : hex-write_hex-given {𝓁, _}
+hex-write_hex = record {
+  loop-i = λ now.
+      now.out.old ≡ hex now.upper (take now.i now.bytes.now) ++ drop (2 * now.i) now.args.out.old;
+}
+
+-- The digits so far are those of the bytes so far.
+abbrev pub hex-read_hex32 {𝓁} : hex-read_hex32-given {𝓁, _}
+hex-read_hex32 = record {
+  loop-i = λ now. lower (take (2 * now.i) now.text.now) ≡ hex false (take now.i now.id);
+}
+
+-- The digits from `at` on are written, and `left` has the others.
+abbrev pub ulid-encode {𝓁} : ulid-encode-given {𝓁, _}
+ulid-encode = record {
+  loop-at = λ now. (now.at ≤ 26) × (base32 now.at now.left ++ drop now.at now.text ≡ base32 26 now.ulid);
+  loop-at-measure = λ now. now.at;
+}
+
+-- The digits so far are those of a number m, of which `number` keeps 128 bits.
+abbrev pub ulid-decode {𝓁} : ulid-decode-given {𝓁, _}
+ulid-decode = record {
+  loop-i = λ now.
+      (m : ℕ) × (upper (take now.i now.text.now) ≡ base32 now.i m) × (now.number ≡ m % 2 ^ 128) × (m < 32 ^ now.i);
+}

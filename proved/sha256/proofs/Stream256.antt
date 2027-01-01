@@ -1,0 +1,148 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Stream256 ⦃this_target : ThisTarget⦄ where
+
+-- The streaming state: `absorb` keeps it holding the message so far, and `finish` pads and hashes.
+
+from Rattle.crypto_sha256.crate.needs use
+    impl-Sha256-finalize-returns-goal, stream-absorb-returns-clause-held-goal,
+    stream-absorb-returns-then-len-room-clause-held-goal, stream-bytes-loop-i-preserved-goal, stream-bytes-returns-goal,
+    stream-finish-returns-goal
+from Rattle.crypto_sha256.crate.proofs.Bytes256 use ntb-be
+from Rattle.crypto_sha256.crate.proofs.Held256 use bytes-step, held-blocks, held-hash, held-short, written
+from Rattle.crypto_sha256.crate.proofs.Padding256 use last-content
+from Rattle.crypto_sha256.crate.proofs.Words use get-of
+from Rattle.crypto_fips180.specs.Sha256 use bytes_of_words, finish_md, nat_to_bytes_be, pad, pad0_length, update_multi
+from Rattle.crypto_fips180.specs.Lemmas.Multi256 use pad0-one, pad0-two
+from Rattle.core.specs.Numbers.Bits use big_endian
+from RattleLanguage.Target use address_space
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.List use drop, length, length-append, length-drop, length-take_of_le, replicate, set, take, take-append-drop, take-append_of_le, take_of_length-le
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub stream-absorb-returns-then-len-room-clause-held {𝓁} : stream-absorb-returns-then-len-room-clause-held-goal {𝓁}
+stream-absorb-returns-then-len-room-clause-held known = λ m h.
+    let old = known.args.block.old in
+    let x = known.args.data.now in
+    let f = known.args.filled in
+    let e = known.end.result in
+    let sum : f + length x ≡ e = omega (known.end.is, known.len-then-len-room.ensures.value) in
+    let lt : e < 64 = omega (known.end.is, known.if-len-room.is, known.room.is, known.len.ensures.value, known.len-then-len-room.ensures.value) in
+    held-short known.args.state.old known.args.state.new old known.args.block.new m x f e h sum lt known.end-state
+      (ap (take e) (known.index.ensures.value.1 ∙ ap (λ p. (take f (take e old) ++ p) ++ drop e old) known.copy_from_slice.ensures.value)
+        ∙ written old x f e sum (omega (known.ranges.block-length, lt)))
+
+pub stream-absorb-returns-clause-held {𝓁} : stream-absorb-returns-clause-held-goal {𝓁}
+stream-absorb-returns-clause-held known = λ m h.
+    let old = known.args.block.old in
+    let x = known.args.data.now in
+    let f = known.args.filled in
+    let st0 = known.args.state.old in
+    let J = known.if-filled-ne0 in
+    let rest = J.rest.now in
+    let w = known.whole.result in
+    let l = known.left.result in
+    let lx : 64 - f ≤ length x = omega (known.if-len-room.is, known.room.is, known.len.ensures.value) in
+    let first : (K : List ℕ) × (length K % 64 ≡ 0) × (take f old ++ x ≡ K ++ rest) × (J.state ≡ update_multi st0 K) =
+        elim J.branch [
+          inl way ↦
+            let r = known.room.result in
+            let K = take f old ++ take r x in
+            let lT : length (take r x) ≡ r = length-take_of_le r x (omega (lx, known.room.is)) in
+            let lK : length K ≡ 64 =
+                length-append (take f old) (take r x)
+                  ∙ omega (lT, known.room.is, length-take_of_le f old (omega (known.ranges.block-length, known.requires)), known.requires) in
+            let b1 : way.borrow-index-then-filled-ne0.new ≡ K =
+                sym (take_of_length-le way.borrow-index-then-filled-ne0.new {i = 64} (omega way.ranges-returned-block.block-length))
+                  ∙ ap (take 64) (way.index-then-filled-ne0.ensures.value.1
+                      ∙ ap (λ p. (take f (take 64 old) ++ p) ++ drop 64 old)
+                          (way.copy_from_slice-then-filled-ne0.ensures.value ∙ way.index-then-filled-ne0-2.ensures.value))
+                  ∙ written old (take r x) f 64 (omega (lT, known.room.is, known.requires)) (omega known.ranges.block-length) in
+            ( K
+            , omega lK
+            , ap (λ y. take f old ++ y) (sym (take-append-drop r x)) ∙ sym (append_assoc (take f old) (take r x) (drop r x))
+                ∙ ap (λ y. K ++ y) (sym (ap (λ s. s.now) way.rest-is ∙ way.index-rest.ensures.value))
+            , way.state-is ∙ way.compress.ensures.value ∙ ap (update_multi st0) b1 )
+        | inr way ↦
+            ( []
+            , refl
+            , ap (λ n. take n old ++ x) way.if-filled-ne0.is ∙ sym (ap (λ s. s.now) way.rest-is)
+            , way.state-is )
+        ] in
+    let n2 = known.len-2.ensures.value in
+    let n3 = known.len-3.ensures.value in
+    let lw : w ≤ length rest = omega (known.whole.is, n2) in
+    let lD : length (drop w rest) ≡ l = length-drop w rest ∙ omega (known.left.is, n3) in
+    let buf : take l known.args.block.new ≡ drop w rest =
+        ap (take l) (known.index-3.ensures.value.1 ∙ ap (λ p. p ++ drop l J.block) (known.copy_from_slice-2.ensures.value ∙ known.index-4.ensures.value))
+          ∙ take-append_of_le l (drop w rest) (drop l J.block) (omega lD)
+          ∙ take_of_length-le (drop w rest) {i = l} (omega lD) in
+    held-blocks st0 J.state known.args.state.new old known.args.block.new m x first.0 rest f w l h first.1 first.2 first.3
+      (known.whole.is ∙ ap (λ n. n / 64 * 64) n2)
+      (known.compress-2.ensures.value ∙ ap (update_multi J.state) known.index-2.ensures.value)
+      (known.left.is ∙ ap (λ n. n - w) n3)
+      buf
+
+pub stream-bytes-loop-i-preserved {𝓁} : stream-bytes-loop-i-preserved-goal {𝓁}
+stream-bytes-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let out = known.loop-i.out in
+    let ws = known.args.words in
+    let T = known.to_be_bytes.result in
+    let nx : (i + 1) % address_space known.target ≡ suc i =
+        rw known.wide_words.address_space (omega (known.loop-i-test.is)) in
+    let n4 : 4 * ((i + 1) % address_space known.target) ≡ 4 * i + 4 = omega nx in
+    ap₂ take n4 (known.index.ensures.value.1 ∙ ap (λ p. (take (4 * i) (take (4 * i + 4) out) ++ p) ++ drop (4 * i + 4) out) known.copy_from_slice.ensures.value)
+      ∙ bytes-step out ws T i known.element-words.value (omega (known.loop-i-test.is, known.ranges.words-length))
+          (omega (known.loop-i-test.is, known.ranges-loop-i.out-length))
+          (get-of ws i known.element-words.value known.element-words.is) known.to_be_bytes.range-length
+          known.to_be_bytes.ensures.value known.loop-i.invariant
+      ∙ ap (λ n. bytes_of_words (take n ws)) (sym nx)
+
+pub stream-finish-returns {𝓁} : stream-finish-returns-goal {𝓁}
+stream-finish-returns known = λ most part.
+    let b = known.args.block.now in
+    let f = known.args.filled in
+    let n = known.args.length in
+    let fin = known.if-filled-lt56.end in
+    let Z = replicate 128 0 in
+    let T = known.to_be_bytes.result in
+    let L1 = known.borrow-index.new in
+    let L3 = known.borrow-index-2.new in
+    let eL1 : L1 ≡ take f b ++ drop f Z =
+        known.index.ensures.value.1 ∙ ap (λ p. p ++ drop f Z) (known.copy_from_slice.ensures.value ∙ known.index-2.ensures.value) in
+    let eL3 : L3 ≡ (take (fin - 8) (take fin (set L1 f 128)) ++ T) ++ drop fin (set L1 f 128) =
+        known.index-3.ensures.value.1
+          ∙ ap (λ p. (take (fin - 8) (take fin (set L1 f 128)) ++ p) ++ drop fin (set L1 f 128)) known.copy_from_slice-2.ensures.value in
+    let fb : ((fin ≡ 64) × (f + 9 ≤ 64)) ⊎ ((fin ≡ 128) × (64 < f + 9)) =
+        elim known.if-filled-lt56.branch [
+          inl way ↦ inl (way.end-is, omega (way.if-filled-lt56.is))
+        | inr way ↦ inr (way.end-is, omega (way.if-filled-lt56.is))
+        ] in
+    let lfin : (f + 9 ≤ fin) × (fin ≤ 128) =
+        elim fb [ inl c ↦ omega (c.0, c.1) | inr c ↦ omega (c.0, known.requires) ] in
+    let le : f ≤ n = omega part in
+    let md : (n - f) % 64 ≡ 0 = omega part in
+    let zp : fin - 9 - f ≡ pad0_length n =
+        elim fb [
+          inl c ↦ omega (c.0, pad0-one n f c.1 le md)
+        | inr c ↦ omega (c.0, pad0-two n f c.1 (omega known.requires) le md)
+        ] in
+    let t8 : n * 8 % 2 ^ 64 ≡ n * 8 = omega most in
+    let eT : T ≡ nat_to_bytes_be 8 (n * 8) =
+        known.to_be_bytes.ensures.value ∙ ap (big_endian 8) (known.wrapping_mul.ensures.value ∙ t8) ∙ sym (ntb-be 8 (n * 8)) in
+    let X : take fin L3 ≡ take f b ++ pad n =
+        ap (take fin) (eL3 ∙ ap (λ l. (take (fin - 8) (take fin (set l f 128)) ++ T) ++ drop fin (set l f 128)) eL1)
+          ∙ last-content b T f fin (omega (known.ranges.block-length, known.requires)) known.to_be_bytes.range-length lfin.0 lfin.1
+          ∙ ap₂ (λ k t. take f b ++ ([ 128 ] ++ replicate k 0 ++ t)) zp eT in
+    known.bytes.ensures.value
+      ∙ ap finish_md (known.compress.ensures.value ∙ ap (update_multi known.args.state) (known.index-4.ensures.value ∙ X))
+
+pub impl-Sha256-finalize-returns {𝓁} : impl-Sha256-finalize-returns-goal {𝓁}
+impl-Sha256-finalize-returns known = λ m le ab.
+    let s = known.args.self in
+    let n : s.length ≡ length m = ab.0 ∙ omega le in
+    known.finish.ensures.value (omega (n, le)) (ab.1.0 ∙ ap (λ k. k % 64) (sym n))
+      ∙ ap (λ k. finish_md (update_multi s.state (take s.filled s.block ++ pad k))) n
+      ∙ held-hash s.state s.block m s.filled ab.1

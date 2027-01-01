@@ -1,0 +1,122 @@
+-- What one turn of each loop in src/ adds.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use drop-drop, drop-eq-get_or-cons, get_elem?, get_or, length-drop, length-take, take-add, take-append-drop
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, ◌∙◌
+from std.Path use sym as flip
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.crypto_base64.types use DecodeError, InvalidByte, Padding
+from Rattle.crypto_base64.specs.Rfc4648 use
+    Answer, PAD, and_then, decode_from, encode, group4, stray, val
+from Rattle.crypto_base64.specs.Words use big_endian, body, high_bytes, little_endian, low_bytes
+from Rattle.crypto_base64.specs.Lemmas.Groups use and_then-assoc, body-append, body-first, encode-append
+
+pub high_bytes-snoc : (ws : List ℕ) (w : ℕ) → high_bytes (ws ++ [ w ]) ≡ high_bytes ws ++ big_endian 8 w
+high_bytes-snoc [] w = append-nil _
+high_bytes-snoc (v ∷ ws) w =
+    ap (λ t. big_endian 8 v ++ t) (high_bytes-snoc ws w) ∙ flip (append_assoc (big_endian 8 v) (high_bytes ws) (big_endian 8 w))
+
+pub low_bytes-snoc : (ws : List ℕ) (w : ℕ) → low_bytes (ws ++ [ w ]) ≡ low_bytes ws ++ little_endian 6 w
+low_bytes-snoc [] w = append-nil _
+low_bytes-snoc (v ∷ ws) w =
+    ap (λ t. little_endian 6 v ++ t) (low_bytes-snoc ws w) ∙ flip (append_assoc (little_endian 6 v) (low_bytes ws) (little_endian 6 w))
+
+-- Encoding goes on by m bytes after the first n.
+pub encode-step : (url : Bool) (l : List ℕ) (n m : ℕ) → n % 3 ≡ 0 → n ≤ length l
+    → encode url false (take (n + m) l) ≡ encode url false (take n l) ++ encode url false (take m (drop n l))
+encode-step url l n m h le =
+    let e : length (take n l) ≡ n = length-take n l ∙ omega in
+    ap (encode url false) (take-add n m l)
+      ∙ encode-append url false (take n l) (take m (drop n l)) (ap (λ t. t % 3) e ∙ h)
+
+-- The end of the input after the first n bytes.
+pub encode-rest : (url pad : Bool) (l : List ℕ) (n : ℕ) → n % 3 ≡ 0 → n ≤ length l
+    → encode url pad l ≡ encode url false (take n l) ++ encode url pad (drop n l)
+encode-rest url pad l n h le =
+    let e : length (take n l) ≡ n = length-take n l ∙ omega in
+    ap (encode url pad) (flip (take-append-drop n l))
+      ∙ encode-append url pad (take n l) (drop n l) (ap (λ t. t % 3) e ∙ h)
+
+pub body-step : (url : Bool) (l : List ℕ) (n m : ℕ) (a b : List ℕ)
+    → body url (take n l) ≡ Some a → body url (take m (drop n l)) ≡ Some b → body url (take (n + m) l) ≡ Some (a ++ b)
+body-step url l n m a b p q = ap (body url) (take-add n m l) ∙ body-append url (take n l) (take m (drop n l)) a b p q
+
+-- Decoding goes on after m characters that are full groups of symbols.
+pub decode-step : (url : Bool) (mode : Padding) (l : List ℕ) (n m : ℕ) (a : List ℕ) → n + m < length l
+    → body url (take m (drop n l)) ≡ Some a
+    → decode_from url mode n (drop n l) ≡ and_then (Ok a) (decode_from url mode (n + m) (drop (n + m) l))
+decode-step url mode l n m a h p =
+    let c = drop-eq-get_or-cons l (n + m) 0 h in
+    let s : drop n l ≡ take m (drop n l) ++ (get_or l (n + m) 0 ∷ drop (suc (n + m)) l) =
+          flip (take-append-drop m (drop n l)) ∙ ap (λ t. take m (drop n l) ++ t) (drop-drop m n l ∙ c) in
+    let e : length (take m (drop n l)) ≡ m = grind (length-take, length-drop) in
+    ap (decode_from url mode n) s
+      ∙ (body-first url mode n (take m (drop n l)) _ _ a p
+      ∙ (λ i. and_then (Ok a) (decode_from url mode (n + e i) (flip c i))))
+
+-- The invariant of the decoder's loops.
+pub decode-more : (url : Bool) (mode : Padding) (l : List ℕ) (n m : ℕ) (out a : List ℕ) (whole : Answer) → n + m < length l
+    → whole ≡ and_then (Ok out) (decode_from url mode n (drop n l))
+    → body url (take m (drop n l)) ≡ Some a
+    → whole ≡ and_then (Ok (out ++ a)) (decode_from url mode (n + m) (drop (n + m) l))
+decode-more url mode l n m out a whole h p q =
+    p ∙ (ap (and_then (Ok out)) (decode-step url mode l n m a h q) ∙ and_then-assoc out (Ok a) _)
+
+pub drop4 : (l : List ℕ) (i c0 c1 c2 c3 : ℕ)
+    → get_elem? l i ≡ Some c0 → get_elem? l (i + 1) ≡ Some c1
+    → get_elem? l (i + 2) ≡ Some c2 → get_elem? l (i + 3) ≡ Some c3
+    → drop i l ≡ c0 ∷ (c1 ∷ (c2 ∷ (c3 ∷ drop (i + 4) l)))
+drop4 l i c0 c1 c2 c3 h0 h1 h2 h3 =
+    let e1 : i + 1 + 1 ≡ i + 2 = omega in
+    let e2 : i + 2 + 1 ≡ i + 3 = omega in
+    let e3 : i + 3 + 1 ≡ i + 4 = omega in
+    let d1 = drop_next l (i + 1) h1 ∙ ap (λ k. c1 ∷ drop k l) e1 in
+    let d2 = drop_next l (i + 2) h2 ∙ ap (λ k. c2 ∷ drop k l) e2 in
+    let d3 = drop_next l (i + 3) h3 ∙ ap (λ k. c3 ∷ drop k l) e3 in
+    drop_next l i h0 ∙ ap (λ r. c0 ∷ r) (d1 ∙ ap (λ r. c1 ∷ r) (d2 ∙ ap (λ r. c2 ∷ r) d3))
+
+-- One full group before more text.
+pub decode-group : (url : Bool) (mode : Padding) (l : List ℕ) (n c0 c1 c2 c3 : ℕ) → n + 4 < length l
+    → get_elem? l n ≡ Some c0 → get_elem? l (n + 1) ≡ Some c1
+    → get_elem? l (n + 2) ≡ Some c2 → get_elem? l (n + 3) ≡ Some c3
+    → decode_from url mode n (drop n l)
+      ≡ and_then (group4 url n c0 c1 c2 c3) (decode_from url mode (n + 4) (drop (n + 4) l))
+decode-group url mode l n c0 c1 c2 c3 h h0 h1 h2 h3 =
+    let c = drop-eq-get_or-cons l (n + 4) 0 h in
+    ap (decode_from url mode n) (drop4 l n c0 c1 c2 c3 h0 h1 h2 h3)
+      ∙ subst
+          (λ r. decode_from url mode n (c0 ∷ (c1 ∷ (c2 ∷ (c3 ∷ r))))
+            ≡ and_then (group4 url n c0 c1 c2 c3) (decode_from url mode (n + 4) r))
+          (flip c) refl
+
+-- ---- The last byte of a text one longer than a multiple of four
+
+pub stray-none : (url : Bool) (n : ℕ) (s : List ℕ) → length s % 4 ≢ 1 → stray url n s ≡ None
+stray-none url n [] h = refl
+stray-none url n (_ ∷ []) h = absurd (h refl)
+stray-none url n (_ ∷ (_ ∷ [])) h = refl
+stray-none url n (_ ∷ (_ ∷ (_ ∷ []))) h = refl
+stray-none url n (_ ∷ (_ ∷ (_ ∷ (_ ∷ r)))) h = stray-none url (n + 4) r (λ e. h omega)
+
+pub stray-last : (url : Bool) (n : ℕ) (s : List ℕ) (k c : ℕ) → length s % 4 ≡ 1 → suc k ≡ length s
+    → get_elem? s k ≡ Some c → stray url n s ≡ stray url (n + k) [ c ]
+stray-last url n [] k c h e g = absurd omega
+stray-last url n (a ∷ []) zero c h e g =
+    let s : a ≡ c = (let q : Some a ≡ Some c = g in cc q) in
+    let z : n ≡ n + 0 = omega in
+    λ i. stray url (z i) [ s i ]
+stray-last url n (a ∷ []) (suc k) c h e g = absurd omega
+stray-last url n (_ ∷ (_ ∷ [])) k c h e g = absurd omega
+stray-last url n (_ ∷ (_ ∷ (_ ∷ []))) k c h e g = absurd omega
+stray-last url n (_ ∷ (_ ∷ (_ ∷ (_ ∷ r)))) (suc (suc (suc (suc k)))) c h e g =
+    let z : n + 4 + k ≡ n + suc (suc (suc (suc k))) = omega in
+    stray-last url (n + 4) r k c omega omega g ∙ ap (λ t. stray url t [ c ]) z
+stray-last url n (_ ∷ (_ ∷ (_ ∷ (_ ∷ r)))) zero c h e g = absurd omega
+stray-last url n (_ ∷ (_ ∷ (_ ∷ (_ ∷ r)))) (suc zero) c h e g = absurd omega
+stray-last url n (_ ∷ (_ ∷ (_ ∷ (_ ∷ r)))) (suc (suc zero)) c h e g = absurd omega
+stray-last url n (_ ∷ (_ ∷ (_ ∷ (_ ∷ r)))) (suc (suc (suc zero))) c h e g = absurd omega

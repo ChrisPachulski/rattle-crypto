@@ -1,0 +1,91 @@
+-- Written for rattle-crypto, 2027-01-01.
+
+-- Sixteen blocks as four groups of four, one in each lane.
+from RattleGenerated.Prelude use ThisTarget
+mod Groups {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+use Rattle.crypto_aead.crate.needs {𝓁} as needs
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Lists use read_from, spelled_out
+use Rattle.crypto_aead.crate.proofs.Aes.Rounds
+from Rattle.crypto_aead.specs.Aes use cipher, mix_columns, round_keys, rounds, shift_rows
+from Rattle.crypto_aead.specs.Bytes use xor
+from Rattle.crypto_aead.specs.Internal.Lanes use EachLane, group, lane
+from Rattle.crypto_aead.specs.Internal.Planes use blocks_in, states
+from RattleLanguage.Target use address_space
+from native.List use drop, length, replicate
+from std.List use List, map, zip_with, ◌++◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What each group of one list is of the same group of another, the whole list is of the other.
+together : (f : List ℕ → List ℕ) (one two : List ℕ) → length one ≡ 16 → length two ≡ 16
+    → EachLane (λ i. blocks_in (group i one) ≡ map f (blocks_in (group i two)))
+    → blocks_in one ≡ map f (blocks_in two)
+together f one two long long' each =
+    let is_one = spelled_out one 0 16 long in
+    let is_two = spelled_out two 0 16 long' in
+    let part : EachLane (λ i. blocks_in (group i (read_from one 0 0 16)) ≡ map f (blocks_in (group i (read_from two 0 0 16)))) = λ i inside. sym (ap (λ it. blocks_in (group i it)) is_one) ∙ each i inside
+          ∙ ap (λ it. map f (blocks_in (group i it))) is_two in
+    ap blocks_in is_one
+    ∙ (λ t. part 0 omega t ++ (part 1 omega t ++ (part 2 omega t ++ part 3 omega t)))
+    ∙ sym (ap (λ it. map f (blocks_in it)) is_two)
+
+pub aes-impl-Aes-KEY_LEN-ROUND_KEYS-encrypt_wide-check_bound-allowed :
+    needs.aes-impl-Aes-KEY_LEN-ROUND_KEYS-encrypt_wide-check_bound-allowed-goal
+aes-impl-Aes-KEY_LEN-ROUND_KEYS-encrypt_wide-check_bound-allowed generics known none =
+    absurd (omega only (none, known.invariant_of-self.sized))
+
+abbrev standard_keys : List ℕ → List (List (List ℕ))
+standard_keys key = map (replicate 4) (round_keys key)
+
+pub aes-impl-Aes-KEY_LEN-ROUND_KEYS-encrypt_wide-loop-round-init :
+    needs.aes-impl-Aes-KEY_LEN-ROUND_KEYS-encrypt_wide-loop-round-init-goal
+aes-impl-Aes-KEY_LEN-ROUND_KEYS-encrypt_wide-loop-round-init generics known i inside =
+    let key = known.args.self.now in
+    let expanded = known.invariant_of-self.expanded ∙ ap standard_keys (sym known.fields_of-self.is) in
+    Rounds.first key known.fields_of-self.round_keys expanded 0 (lane i known.to_wide.result) _ (lane i known.add_round_key-planes.result)
+      known.element-round_keys.is refl (known.add_round_key-planes.ensures.value i inside)
+    ∙ ap (map (cipher key)) (known.to_wide.ensures.value i inside)
+
+pub aes-impl-Aes-KEY_LEN-ROUND_KEYS-encrypt_wide-loop-round-preserved :
+    needs.aes-impl-Aes-KEY_LEN-ROUND_KEYS-encrypt_wide-loop-round-preserved-goal
+aes-impl-Aes-KEY_LEN-ROUND_KEYS-encrypt_wide-loop-round-preserved generics known i inside =
+    let key = known.args.self.now in
+    let expanded = known.invariant_of-self.expanded ∙ ap standard_keys (sym known.fields_of-self.is) in
+    let round = known.loop-round.round in
+    let next : (round + 1) % address_space known.target ≡ suc round = grind (auto, known.loop-round-test.is) in
+    let more : suc round < length (round_keys key) =
+          omega (known.loop-round-test.is, known.ranges-fields_of-self.self-round_keys-length,
+            Rounds.count-is key known.fields_of-self.round_keys expanded) in
+    rw next
+      (Rounds.one_more key known.fields_of-self.round_keys expanded round (lane i known.loop-round.planes) _
+          (lane i known.add_round_key-planes-2.result) known.element-round_keys-2.is more
+          (known.add_round_key-planes-2.ensures.value i inside
+            ∙ ap (λ mixed. zip_with xor mixed (states known.element-round_keys-2.value))
+              (known.mix_columns.ensures.value i inside
+                ∙ ap (map mix_columns)
+                  (known.shift_rows.ensures.value i inside
+                    ∙ ap (map shift_rows) (known.substitute.ensures.value i inside))))
+        ∙ known.loop-round.invariant i inside)
+
+pub aes-impl-Aes-KEY_LEN-ROUND_KEYS-encrypt_wide-returns :
+    needs.aes-impl-Aes-KEY_LEN-ROUND_KEYS-encrypt_wide-returns-goal
+aes-impl-Aes-KEY_LEN-ROUND_KEYS-encrypt_wide-returns generics known =
+    let key = known.args.self.now in
+    let expanded = known.invariant_of-self.expanded ∙ ap standard_keys (sym known.fields_of-self.is) in
+    let ends : known.loop-round.round ≡ generics.ROUND_KEYS - 1 =
+          omega (known.loop-round-test.is, known.loop-round.is-between, known.invariant_of-self.sized) in
+    let last : suc (generics.ROUND_KEYS - 1) ≡ length (round_keys key) =
+          omega (known.invariant_of-self.sized, known.ranges-fields_of-self.self-round_keys-length,
+            Rounds.count-is key known.fields_of-self.round_keys expanded) in
+    together (cipher key) known.from_wide.result known.args.blocks.now known.from_wide.range-length
+      known.ranges.blocks-length λ i inside.
+        known.from_wide.ensures.value i inside
+        ∙ Rounds.last key known.fields_of-self.round_keys expanded (generics.ROUND_KEYS - 1)
+            (lane i known.loop-round.planes) _ (lane i known.add_round_key.result) known.element-round_keys-2.is last
+            (known.add_round_key.ensures.value i inside
+              ∙ ap (λ shifted. zip_with xor shifted (states known.element-round_keys-2.value))
+                (known.shift_rows-2.ensures.value i inside
+                  ∙ ap (map shift_rows) (known.substitute-2.ensures.value i inside)))
+        ∙ ap (λ round. map (rounds (drop round (round_keys key))) (states (lane i known.loop-round.planes))) (sym ends)
+        ∙ known.loop-round.invariant i inside

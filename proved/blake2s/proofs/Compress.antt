@@ -1,0 +1,230 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Compress ⦃this_target : ThisTarget⦄ where
+
+-- `compress` is F.
+
+from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.core.specs.Sequences.Slice.Nested use rows
+use Rattle.crypto_blake2s.crate.needs as needs
+from Rattle.crypto_blake2s.crate.proofs.Rows use
+    at_mapped, block_rows, eight, four, initial-rows, read, round-is
+from Rattle.crypto_blake2s.specs use add, add3, at, mixes, xor_rotate
+from Rattle.crypto_rfc7693.specs.Blake2s use F, folded, initial, rounds, sigma, words
+from Rattle.crypto_rfc7693.specs.Lemmas.Mixing use mixed, round_rows, round_with, round_with-rows
+from native.List use get_or, length
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Each step's row, from the arguments alone.
+pub compress-mix-returns {𝓁} : needs.compress-mix-returns-goal {𝓁}
+unfolding mixed
+compress-mix-returns known =
+    let a = known.args.a in
+    let b = known.args.b in
+    let c = known.args.c in
+    let d = known.args.d in
+    let a1 = known.add3-a1.ensures.value in
+    let d1 = known.xor_rotate16-d1.ensures.value ∙ ap (xor_rotate 16 d) a1 in
+    let c1 = known.add-c1.ensures.value ∙ ap (add c) d1 in
+    let b1 = known.xor_rotate12-b1.ensures.value ∙ ap (xor_rotate 12 b) c1 in
+    let a2 = known.add3-a2.ensures.value ∙ (λ j. add3 (a1 j) (b1 j) known.args.y) in
+    let d2 = known.xor_rotate8-d2.ensures.value ∙ (λ j. xor_rotate 8 (d1 j) (a2 j)) in
+    let c2 = known.add-c2.ensures.value ∙ (λ j. add (c1 j) (d2 j)) in
+    let b2 = known.xor_rotate7-b2.ensures.value ∙ (λ j. xor_rotate 7 (b1 j) (c2 j)) in
+    λ j. (a2 j, b2 j, c2 j, d2 j)
+
+abbrev vector : List ℕ × List ℕ × List ℕ × List ℕ → List ℕ
+vector v = v.0 ++ v.1 ++ v.2 ++ v.3
+
+-- Four rows of four are sixteen words.
+written_out : (a b c d : List ℕ) → length a ≡ 4 → length b ≡ 4 → length c ≡ 4 → length d ≡ 4
+    → a ++ b ++ c ++ d
+      ≡ [ at a 0, at a 1, at a 2, at a 3,
+          at b 0, at b 1, at b 2, at b 3,
+          at c 0, at c 1, at c 2, at c 3,
+          at d 0, at d 1, at d 2, at d 3 ]
+written_out a b c d la lb lc ld = λ j. four a la j ++ four b lb j ++ four c lc j ++ four d ld j
+
+pub compress-round-returns {𝓁} : needs.compress-round-returns-goal {𝓁}
+unfolding round_rows
+compress-round-returns known =
+    let v = known.args.v in
+    let columns = known.mix-a1.ensures.value
+      ∙ (λ j. mixes v.0 v.1 v.2 v.3 (known.row.ensures.value j) (known.row-2.ensures.value j)) in
+    let b = known.from_word1-b2.ensures.value ∙ ap (λ r. [ at r 1, at r 2, at r 3, at r 0 ]) (λ j. (columns j).1) in
+    let c = known.from_word2-c2.ensures.value ∙ ap (λ r. [ at r 2, at r 3, at r 0, at r 1 ]) (λ j. (columns j).2) in
+    let d = known.from_word3-d2.ensures.value ∙ ap (λ r. [ at r 3, at r 0, at r 1, at r 2 ]) (λ j. (columns j).3) in
+    let diagonals = known.mix-a3.ensures.value
+      ∙ (λ j. mixes (columns j).0 (b j) (c j) (d j) (known.row-3.ensures.value j) (known.row-4.ensures.value j)) in
+    let b' = known.from_word3.ensures.value ∙ ap (λ r. [ at r 3, at r 0, at r 1, at r 2 ]) (λ j. (diagonals j).1) in
+    let c' = known.from_word2.ensures.value ∙ ap (λ r. [ at r 2, at r 3, at r 0, at r 1 ]) (λ j. (diagonals j).2) in
+    let d' = known.from_word1.ensures.value ∙ ap (λ r. [ at r 1, at r 2, at r 3, at r 0 ]) (λ j. (diagonals j).3) in
+    (λ j. (diagonals j).0 ++ b' j ++ c' j ++ d' j)
+      ∙ sym (round_with-rows
+          (at v.0 0) (at v.0 1) (at v.0 2) (at v.0 3)
+          (at v.1 0) (at v.1 1) (at v.1 2) (at v.1 3)
+          (at v.2 0) (at v.2 1) (at v.2 2) (at v.2 3)
+          (at v.3 0) (at v.3 1) (at v.3 2) (at v.3 3)
+          known.args.x0 known.args.x1 known.args.x2 known.args.x3 known.args.x4 known.args.x5 known.args.x6 known.args.x7
+          known.args.x8 known.args.x9 known.args.x10 known.args.x11 known.args.x12 known.args.x13 known.args.x14 known.args.x15)
+      ∙ ap (λ l. round_with l known.args.x0 known.args.x1 known.args.x2 known.args.x3 known.args.x4 known.args.x5 known.args.x6 known.args.x7
+            known.args.x8 known.args.x9 known.args.x10 known.args.x11 known.args.x12 known.args.x13 known.args.x14 known.args.x15)
+          (sym (written_out v.0 v.1 v.2 v.3 known.ranges.v-field-0-length known.ranges.v-field-1-length
+            known.ranges.v-field-2-length known.ranges.v-field-3-length))
+
+pub compress-load-returns {𝓁} : needs.compress-load-returns-goal {𝓁}
+unfolding words
+compress-load-returns known =
+    let block = known.args.block.now in
+    let all = known.as_chunks-parts.ensures.chunks ∙ block_rows block known.ranges.block-length in
+    let word : (i x : ℕ) (bytes : List ℕ)
+        → x ≡ of_little_endian bytes
+        → get_or (map of_little_endian known.as_chunks-parts.result.0.now) i 0 ≡ of_little_endian bytes
+        → x ≡ get_or (map of_little_endian (rows 4 16 block)) i 0 =
+      λ i x bytes is found. is ∙ sym found ∙ ap (λ l. get_or (map of_little_endian l) i 0) all in
+    let w0 = word 0 _ _ known.from_le_bytes.ensures.value.0 (at_mapped of_little_endian _ 0 _ known.element-parts.is) in
+    let w1 = word 1 _ _ known.from_le_bytes-2.ensures.value.0 (at_mapped of_little_endian _ 1 _ known.element-parts-2.is) in
+    let w2 = word 2 _ _ known.from_le_bytes-3.ensures.value.0 (at_mapped of_little_endian _ 2 _ known.element-parts-3.is) in
+    let w3 = word 3 _ _ known.from_le_bytes-4.ensures.value.0 (at_mapped of_little_endian _ 3 _ known.element-parts-4.is) in
+    let w4 = word 4 _ _ known.from_le_bytes-5.ensures.value.0 (at_mapped of_little_endian _ 4 _ known.element-parts-5.is) in
+    let w5 = word 5 _ _ known.from_le_bytes-6.ensures.value.0 (at_mapped of_little_endian _ 5 _ known.element-parts-6.is) in
+    let w6 = word 6 _ _ known.from_le_bytes-7.ensures.value.0 (at_mapped of_little_endian _ 6 _ known.element-parts-7.is) in
+    let w7 = word 7 _ _ known.from_le_bytes-8.ensures.value.0 (at_mapped of_little_endian _ 7 _ known.element-parts-8.is) in
+    let w8 = word 8 _ _ known.from_le_bytes-9.ensures.value.0 (at_mapped of_little_endian _ 8 _ known.element-parts-9.is) in
+    let w9 = word 9 _ _ known.from_le_bytes-10.ensures.value.0 (at_mapped of_little_endian _ 9 _ known.element-parts-10.is) in
+    let w10 = word 10 _ _ known.from_le_bytes-11.ensures.value.0 (at_mapped of_little_endian _ 10 _ known.element-parts-11.is) in
+    let w11 = word 11 _ _ known.from_le_bytes-12.ensures.value.0 (at_mapped of_little_endian _ 11 _ known.element-parts-12.is) in
+    let w12 = word 12 _ _ known.from_le_bytes-13.ensures.value.0 (at_mapped of_little_endian _ 12 _ known.element-parts-13.is) in
+    let w13 = word 13 _ _ known.from_le_bytes-14.ensures.value.0 (at_mapped of_little_endian _ 13 _ known.element-parts-14.is) in
+    let w14 = word 14 _ _ known.from_le_bytes-15.ensures.value.0 (at_mapped of_little_endian _ 14 _ known.element-parts-15.is) in
+    let w15 = word 15 _ _ known.from_le_bytes-16.ensures.value.0 (at_mapped of_little_endian _ 15 _ known.element-parts-16.is) in
+    λ j. [ w0 j, w1 j, w2 j, w3 j, w4 j, w5 j, w6 j, w7 j, w8 j, w9 j, w10 j, w11 j, w12 j, w13 j, w14 j, w15 j ]
+
+pub compress-compress-returns {𝓁} : needs.compress-compress-returns-goal {𝓁}
+unfolding F folded rounds
+compress-compress-returns known =
+    let h = known.args.h.old in
+    let t = known.args.t in
+    let f = known.args.f in
+    let W = words known.args.block.now in
+    let I = initial h t f in
+    let word : (i x : ℕ) → get_or known.load-m0.result i 0 ≡ x → x ≡ get_or W i 0 =
+      λ i x is. sym is ∙ ap (λ l. get_or l i 0) known.load-m0.ensures.value in
+    let m0 = word 0 _ (read _ 0 _ known.element-value.is) in
+    let m1 = word 1 _ (read _ 1 _ known.element-value-2.is) in
+    let m2 = word 2 _ (read _ 2 _ known.element-value-3.is) in
+    let m3 = word 3 _ (read _ 3 _ known.element-value-4.is) in
+    let m4 = word 4 _ (read _ 4 _ known.element-value-5.is) in
+    let m5 = word 5 _ (read _ 5 _ known.element-value-6.is) in
+    let m6 = word 6 _ (read _ 6 _ known.element-value-7.is) in
+    let m7 = word 7 _ (read _ 7 _ known.element-value-8.is) in
+    let m8 = word 8 _ (read _ 8 _ known.element-value-9.is) in
+    let m9 = word 9 _ (read _ 9 _ known.element-value-10.is) in
+    let m10 = word 10 _ (read _ 10 _ known.element-value-11.is) in
+    let m11 = word 11 _ (read _ 11 _ known.element-value-12.is) in
+    let m12 = word 12 _ (read _ 12 _ known.element-value-13.is) in
+    let m13 = word 13 _ (read _ 13 _ known.element-value-14.is) in
+    let m14 = word 14 _ (read _ 14 _ known.element-value-15.is) in
+    let m15 = word 15 _ (read _ 15 _ known.element-value-16.is) in
+    let h0 = sym (read h 0 _ known.element-h.is) in
+    let h1 = sym (read h 1 _ known.element-h-2.is) in
+    let h2 = sym (read h 2 _ known.element-h-3.is) in
+    let h3 = sym (read h 3 _ known.element-h-4.is) in
+    let h4 = sym (read h 4 _ known.element-h-5.is) in
+    let h5 = sym (read h 5 _ known.element-h-6.is) in
+    let h6 = sym (read h 6 _ known.element-h-7.is) in
+    let h7 = sym (read h 7 _ known.element-h-8.is) in
+    let high : t / 2 ^ 32 ≡ t / 2 ^ 32 % 2 ^ 32 = omega (known.ranges.t) in
+    let q0 : known.row.result ++ known.row-2.result ++ known.row-3.result ++ known.row-4.result ≡ rounds W I 0 =
+      (λ j. known.row.ensures.value j ++ known.row-2.ensures.value j ++ known.row-3.ensures.value j
+          ++ known.row-4.ensures.value j)
+        ∙ initial-rows _ _ _ _ _ _ _ _ t _ _ known.if-f.inverted f refl high
+            (elim known.if-f.branch [
+            | inl way ↦ inl (way.if-f.is, way.inverted-is)
+            | inr way ↦ inr (way.if-f.is, way.inverted-is)
+            ])
+        ∙ (λ j. initial [ h0 j, h1 j, h2 j, h3 j, h4 j, h5 j, h6 j, h7 j ] t f)
+        ∙ ap (λ l. initial l t f) (sym (eight h known.ranges.h-length)) in
+    let q1 : vector known.round-v1.result ≡ rounds W I 1 =
+      known.round-v1.ensures.value
+        ∙ (λ j. round_with (q0 j) (m0 j) (m1 j) (m2 j) (m3 j) (m4 j) (m5 j) (m6 j) (m7 j)
+            (m8 j) (m9 j) (m10 j) (m11 j) (m12 j) (m13 j) (m14 j) (m15 j))
+        ∙ sym (round-is W [ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 ] (rounds W I 0)) in
+    let q2 : vector known.round-v2.result ≡ rounds W I 2 =
+      known.round-v2.ensures.value
+        ∙ (λ j. round_with (q1 j) (m14 j) (m10 j) (m4 j) (m8 j) (m9 j) (m15 j) (m13 j) (m6 j)
+            (m1 j) (m12 j) (m0 j) (m2 j) (m11 j) (m7 j) (m5 j) (m3 j))
+        ∙ sym (round-is W [ 14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3 ] (rounds W I 1)) in
+    let q3 : vector known.round-v3.result ≡ rounds W I 3 =
+      known.round-v3.ensures.value
+        ∙ (λ j. round_with (q2 j) (m11 j) (m8 j) (m12 j) (m0 j) (m5 j) (m2 j) (m15 j) (m13 j)
+            (m10 j) (m14 j) (m3 j) (m6 j) (m7 j) (m1 j) (m9 j) (m4 j))
+        ∙ sym (round-is W [ 11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4 ] (rounds W I 2)) in
+    let q4 : vector known.round-v4.result ≡ rounds W I 4 =
+      known.round-v4.ensures.value
+        ∙ (λ j. round_with (q3 j) (m7 j) (m9 j) (m3 j) (m1 j) (m13 j) (m12 j) (m11 j) (m14 j)
+            (m2 j) (m6 j) (m5 j) (m10 j) (m4 j) (m0 j) (m15 j) (m8 j))
+        ∙ sym (round-is W [ 7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8 ] (rounds W I 3)) in
+    let q5 : vector known.round-v5.result ≡ rounds W I 5 =
+      known.round-v5.ensures.value
+        ∙ (λ j. round_with (q4 j) (m9 j) (m0 j) (m5 j) (m7 j) (m2 j) (m4 j) (m10 j) (m15 j)
+            (m14 j) (m1 j) (m11 j) (m12 j) (m6 j) (m8 j) (m3 j) (m13 j))
+        ∙ sym (round-is W [ 9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13 ] (rounds W I 4)) in
+    let q6 : vector known.round-v6.result ≡ rounds W I 6 =
+      known.round-v6.ensures.value
+        ∙ (λ j. round_with (q5 j) (m2 j) (m12 j) (m6 j) (m10 j) (m0 j) (m11 j) (m8 j) (m3 j)
+            (m4 j) (m13 j) (m7 j) (m5 j) (m15 j) (m14 j) (m1 j) (m9 j))
+        ∙ sym (round-is W [ 2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9 ] (rounds W I 5)) in
+    let q7 : vector known.round-v7.result ≡ rounds W I 7 =
+      known.round-v7.ensures.value
+        ∙ (λ j. round_with (q6 j) (m12 j) (m5 j) (m1 j) (m15 j) (m14 j) (m13 j) (m4 j) (m10 j)
+            (m0 j) (m7 j) (m6 j) (m3 j) (m9 j) (m2 j) (m8 j) (m11 j))
+        ∙ sym (round-is W [ 12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11 ] (rounds W I 6)) in
+    let q8 : vector known.round-v8.result ≡ rounds W I 8 =
+      known.round-v8.ensures.value
+        ∙ (λ j. round_with (q7 j) (m13 j) (m11 j) (m7 j) (m14 j) (m12 j) (m1 j) (m3 j) (m9 j)
+            (m5 j) (m0 j) (m15 j) (m4 j) (m8 j) (m6 j) (m2 j) (m10 j))
+        ∙ sym (round-is W [ 13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10 ] (rounds W I 7)) in
+    let q9 : vector known.round-v9.result ≡ rounds W I 9 =
+      known.round-v9.ensures.value
+        ∙ (λ j. round_with (q8 j) (m6 j) (m15 j) (m14 j) (m9 j) (m11 j) (m3 j) (m0 j) (m8 j)
+            (m12 j) (m2 j) (m13 j) (m7 j) (m1 j) (m4 j) (m10 j) (m5 j))
+        ∙ sym (round-is W [ 6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5 ] (rounds W I 8)) in
+    let q10 : vector known.round-v10.result ≡ rounds W I 10 =
+      known.round-v10.ensures.value
+        ∙ (λ j. round_with (q9 j) (m10 j) (m2 j) (m8 j) (m4 j) (m7 j) (m6 j) (m1 j) (m5 j)
+            (m15 j) (m11 j) (m9 j) (m14 j) (m3 j) (m12 j) (m13 j) (m0 j))
+        ∙ sym (round-is W [ 10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0 ] (rounds W I 9)) in
+    let v = known.round-v10.result in
+    let out = written_out v.0 v.1 v.2 v.3 known.round-v10.range-field-0-length known.round-v10.range-field-1-length
+      known.round-v10.range-field-2-length known.round-v10.range-field-3-length in
+    let a0 = sym (read _ 0 _ known.element-value-17.is) ∙ ap (λ l. get_or l 0 0) known.words-a0.ensures.value in
+    let a1 = sym (read _ 1 _ known.element-value-18.is) ∙ ap (λ l. get_or l 1 0) known.words-a0.ensures.value in
+    let a2 = sym (read _ 2 _ known.element-value-19.is) ∙ ap (λ l. get_or l 2 0) known.words-a0.ensures.value in
+    let a3 = sym (read _ 3 _ known.element-value-20.is) ∙ ap (λ l. get_or l 3 0) known.words-a0.ensures.value in
+    let b0 = sym (read _ 0 _ known.element-value-21.is) ∙ ap (λ l. get_or l 0 0) known.words-b0.ensures.value in
+    let b1 = sym (read _ 1 _ known.element-value-22.is) ∙ ap (λ l. get_or l 1 0) known.words-b0.ensures.value in
+    let b2 = sym (read _ 2 _ known.element-value-23.is) ∙ ap (λ l. get_or l 2 0) known.words-b0.ensures.value in
+    let b3 = sym (read _ 3 _ known.element-value-24.is) ∙ ap (λ l. get_or l 3 0) known.words-b0.ensures.value in
+    let c0 = sym (read _ 0 _ known.element-value-25.is) ∙ ap (λ l. get_or l 0 0) known.words-c0.ensures.value in
+    let c1 = sym (read _ 1 _ known.element-value-26.is) ∙ ap (λ l. get_or l 1 0) known.words-c0.ensures.value in
+    let c2 = sym (read _ 2 _ known.element-value-27.is) ∙ ap (λ l. get_or l 2 0) known.words-c0.ensures.value in
+    let c3 = sym (read _ 3 _ known.element-value-28.is) ∙ ap (λ l. get_or l 3 0) known.words-c0.ensures.value in
+    let d0 = sym (read _ 0 _ known.element-value-29.is) ∙ ap (λ l. get_or l 0 0) known.words-d0.ensures.value in
+    let d1 = sym (read _ 1 _ known.element-value-30.is) ∙ ap (λ l. get_or l 1 0) known.words-d0.ensures.value in
+    let d2 = sym (read _ 2 _ known.element-value-31.is) ∙ ap (λ l. get_or l 2 0) known.words-d0.ensures.value in
+    let d3 = sym (read _ 3 _ known.element-value-32.is) ∙ ap (λ l. get_or l 3 0) known.words-d0.ensures.value in
+    known.end-h
+      ∙ (λ j. [
+          bit_xor (bit_xor (h0 j) (a0 j)) (c0 j),
+          bit_xor (bit_xor (h1 j) (a1 j)) (c1 j),
+          bit_xor (bit_xor (h2 j) (a2 j)) (c2 j),
+          bit_xor (bit_xor (h3 j) (a3 j)) (c3 j),
+          bit_xor (bit_xor (h4 j) (b0 j)) (d0 j),
+          bit_xor (bit_xor (h5 j) (b1 j)) (d1 j),
+          bit_xor (bit_xor (h6 j) (b2 j)) (d2 j),
+          bit_xor (bit_xor (h7 j) (b3 j)) (d3 j)
+        ])
+      ∙ ap (folded h) (sym out ∙ q10)

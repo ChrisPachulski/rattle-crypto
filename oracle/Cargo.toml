@@ -23,4 +23,4 @@ uuid = { version = "=1.29.0", features = ["v4"] }
 num-bigint-dig = { version = "0.8", features = ["prime", "rand"] }
 rand_core = "0.6"
 rsa = "0.9"
-wycheproof = { version = "0.6", default-features = false, features = ["rsa_sig"] }
+wycheproof = { version = "0.6", default-features = false, features = ["aead", "hkdf", "mac", "rsa_sig"] }

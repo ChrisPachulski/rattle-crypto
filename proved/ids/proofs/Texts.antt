@@ -1,0 +1,348 @@
+-- Facts about the definitions in specs/: the digits of more bytes, and what a digit says of its
+-- value.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.crypto_ids.specs use
+    AllBytes, AreBytes, StandsFor, alphabet, base32, digit, hex, hyphenated, lower, lower_byte, upper, upper_byte, urn, value, value32,
+    without_hyphens
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, take_at
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from native.Bool use eqb, ltb
+from native.List use
+    drop, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-map_same,
+    length, length-append, length-map, lengths, map-drop, map-take, set, take, take-append_of_le, take_of_length-le
+from std.Option use some
+from std.Bool use Bool, beq, cond, false, true, ◌&&◌
+from std.List use List, [], append_assoc, map, map-append, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Hex
+
+pub length-hex : (u : Bool) (bytes : List ℕ) → length (hex u bytes) ≡ 2 * length bytes
+length-hex u [] = refl
+length-hex u (b ∷ bytes) = omega (length-hex u bytes)
+
+pub hex-append : (u : Bool) (xs ys : List ℕ) → hex u (xs ++ ys) ≡ hex u xs ++ hex u ys
+hex-append u [] ys = refl
+hex-append u (b ∷ xs) ys = ap (λ l. digit u (b / 16) ∷ digit u (b % 16) ∷ l) (hex-append u xs ys)
+
+-- Writing two elements after a front.
+pub write_two : (front rest : List ℕ) (at x y : ℕ)
+    → length front ≡ at
+    → 2 ≤ length rest
+    → set (set (front ++ rest) at x) (at + 1) y ≡ (front ++ x ∷ y ∷ []) ++ drop 2 rest
+write_two [] (_ ∷ _ ∷ rest) at x y is long =
+    let none : at ≡ 0 = omega in rw none refl
+write_two [] [] at x y is long = absurd omega
+write_two [] (_ ∷ []) at x y is long = absurd omega
+write_two (a ∷ front) rest zero x y is long = absurd omega
+write_two (a ∷ front) rest (suc at) x y is long =
+    let next : suc at + 1 ≡ suc (at + 1) = omega in
+    rw next (ap (λ l. a ∷ l) (write_two front rest at x y omega long))
+
+-- ---- Checks of every small number
+
+all_below : ℕ → (ℕ → Bool) → Bool
+all_below zero _ = true
+all_below (suc n) p = p n && all_below n p
+
+both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both true b is = (refl, is)
+both false b is = absurd cc
+
+checked : (n : ℕ) (p : ℕ → Bool) → all_below n p ≡ true → (i : ℕ) → i < n → p i ≡ true
+unfolding all_below
+checked zero p all i small = absurd omega
+checked (suc n) p all i small =
+    let parts = both (p n) (all_below n p) all in
+    let cases : (i ≡ n) ⊎ (i < n) = omega in
+    elim cases [
+      inl is ↦ ap p is ∙ parts.0
+    | inr less ↦ checked n p parts.1 i less
+    ]
+
+-- ---- Values of digits
+
+pub digit_of_value : (c : ℕ) → value c < 16 → lower_byte c ≡ digit false (value c)
+digit_of_value c small = grind
+
+pub value_of_digit : (c n : ℕ) → n < 16 → lower_byte c ≡ digit false n → value c ≡ n
+value_of_digit c n small is = grind
+
+pub hyphen_stays : (c : ℕ) → lower_byte c ≡ 45 → c ≡ 45
+hyphen_stays c is = grind
+
+same_symbols : all_below 256 (λ c. all_below 32 λ n.
+    beq (eqb (upper_byte c) (get_or alphabet n 0)) (eqb (value32 c) n)) ≡ true
+unfolding all_below
+same_symbols = refl
+
+same_symbol : (c n : ℕ) → c < 256 → n < 32
+    → beq (eqb (upper_byte c) (get_or alphabet n 0)) (eqb (value32 c) n) ≡ true
+same_symbol c n small less =
+    checked 32 _ (checked 256 (λ c. all_below 32 λ n.
+      beq (eqb (upper_byte c) (get_or alphabet n 0)) (eqb (value32 c) n)) same_symbols c small) n less
+
+pub symbol_of_value : (c : ℕ) → c < 256 → value32 c < 32 → upper_byte c ≡ get_or alphabet (value32 c) 0
+symbol_of_value c small less = go (value32 c) (upper_byte c) (get_or alphabet (value32 c) 0) (same_symbol c (value32 c) small less)
+  where
+    go : (v u s : ℕ) → beq (eqb u s) (eqb v v) ≡ true → u ≡ s
+    go v u s is = grind_qf
+
+pub value_of_symbol : (c n : ℕ) → c < 256 → n < 32 → upper_byte c ≡ get_or alphabet n 0 → value32 c ≡ n
+value_of_symbol c n small less is = go (value32 c) (upper_byte c) (get_or alphabet n 0) (same_symbol c n small less) is
+  where
+    go : (v u s : ℕ) → beq (eqb u s) (eqb v n) ≡ true → u ≡ s → v ≡ n
+    go v u s both is = grind_qf
+
+-- ---- Base32
+
+pub length-base32 : (count n : ℕ) → length (base32 count n) ≡ count
+length-base32 zero n = refl
+length-base32 (suc count) n = omega (lengths, length-base32 count (n / 32))
+
+pub base32-next : (count m d : ℕ) → d < 32
+    → base32 (suc count) (m * 32 + d) ≡ base32 count m ++ [ get_or alphabet d 0 ]
+base32-next count m d small =
+    let high : (m * 32 + d) / 32 ≡ m = omega in
+    let low : (m * 32 + d) % 32 ≡ d = omega in
+    rw (high, low) refl
+
+-- ---- Reading lists
+
+pub read : (l : List ℕ) (i v : ℕ) → get_elem? l i ≡ some v → get_or l i 0 ≡ v
+read l i v is = grind only (is, get_elem?-eq-get_or l 0 (at_bound l i is))
+
+-- An element of a mapped list.
+pub mapped : (f : ℕ → ℕ) (l : List ℕ) (i x : ℕ) → get_elem? l i ≡ some x → get_or (map f l) i 0 ≡ f x
+mapped f l i x is = get_or-map_same l 0 i f (at_bound l i is) ∙ ap f (read l i x is)
+
+pub drop_written : (l : List ℕ) (i x : ℕ) → i < length l → drop i (set l i x) ≡ x ∷ drop (suc i) l
+drop_written [] i x below = absurd omega
+drop_written (y ∷ l) zero x below = refl
+drop_written (y ∷ l) (suc i) x below = drop_written l i x omega
+
+-- The n elements from element i on, spelled out.
+abbrev pub spelled : (n i : ℕ) → List ℕ → List ℕ
+spelled zero _ _ = []
+spelled (suc n) i l = get_or l i 0 ∷ spelled n (suc i) l
+
+spelled-rest : (n i x : ℕ) (l : List ℕ) → spelled n (suc i) (x ∷ l) ≡ spelled n i l
+spelled-rest zero i x l = refl
+spelled-rest (suc n) i x l = ap (λ r. get_or l i 0 ∷ r) (spelled-rest n (suc i) x l)
+
+pub spelled-is : (n : ℕ) (l : List ℕ) → length l ≡ n → l ≡ spelled n 0 l
+spelled-is zero [] is = refl
+spelled-is zero (x ∷ l) is = absurd omega
+spelled-is (suc n) [] is = absurd omega
+spelled-is (suc n) (x ∷ l) is = ap (λ r. x ∷ r) (spelled-is n l omega ∙ sym (spelled-rest n 0 x l))
+
+-- ---- Bytes
+
+pub tail_bytes : (b : ℕ) (l : List ℕ) → AllBytes (b ∷ l) → AllBytes l
+tail_bytes b l all i below = all (suc i) omega
+
+digit-injective : (a b : ℕ) → a < 16 → b < 16 → digit false a ≡ digit false b → a ≡ b
+digit-injective a b small less is = grind
+
+pub hex-injective : (xs ys : List ℕ) → AllBytes xs → AllBytes ys → hex false xs ≡ hex false ys → xs ≡ ys
+hex-injective [] [] _ _ _ = refl
+hex-injective [] (y ∷ ys) _ _ is = absurd cc
+hex-injective (x ∷ xs) [] _ _ is = absurd cc
+hex-injective (x ∷ xs) (y ∷ ys) all every is =
+    let bx : x < 256 = all 0 omega in
+    let by : y < 256 = every 0 omega in
+    let high : digit false (x / 16) ≡ digit false (y / 16) = ap (λ l. get_or l 0 0) is in
+    let low : digit false (x % 16) ≡ digit false (y % 16) = ap (λ l. get_or l 1 0) is in
+    let h = digit-injective (x / 16) (y / 16) omega omega high in
+    let l = digit-injective (x % 16) (y % 16) omega omega low in
+    let same : x ≡ y = omega only (h, l) in
+    ap₂ (λ a r. a ∷ r) same
+      (hex-injective xs ys (tail_bytes x xs all) (tail_bytes y ys every) (ap (drop 2) is))
+
+-- The two digits of byte i.
+pub at_hex : (bytes : List ℕ) (i : ℕ) → i < length bytes
+    → (get_or (hex false bytes) (2 * i) 0 ≡ digit false (get_or bytes i 0 / 16))
+      × (get_or (hex false bytes) (2 * i + 1) 0 ≡ digit false (get_or bytes i 0 % 16))
+at_hex [] i below = absurd omega
+at_hex (b ∷ bytes) zero below = (refl, refl)
+at_hex (b ∷ bytes) (suc i) below =
+    let first : 2 * suc i ≡ suc (suc (2 * i)) = omega in
+    let second : 2 * suc i + 1 ≡ suc (suc (2 * i + 1)) = omega in
+    let rest = at_hex bytes i omega in
+    (ap (λ n. get_or (hex false (b ∷ bytes)) n 0) first ∙ rest.0,
+     ap (λ n. get_or (hex false (b ∷ bytes)) n 0) second ∙ rest.1)
+
+-- ---- Base32
+
+symbols-injective : all_below 32 (λ a. all_below 32 λ b.
+    beq (eqb (get_or alphabet a 0) (get_or alphabet b 0)) (eqb a b)) ≡ true
+unfolding all_below
+symbols-injective = refl
+
+symbol-injective : (a b : ℕ) → a < 32 → b < 32 → get_or alphabet a 0 ≡ get_or alphabet b 0 → a ≡ b
+symbol-injective a b small less is = go (get_or alphabet a 0) (get_or alphabet b 0)
+    (checked 32 _ (checked 32 (λ a. all_below 32 λ b.
+      beq (eqb (get_or alphabet a 0) (get_or alphabet b 0)) (eqb a b)) symbols-injective a small) b less) is
+  where
+    go : (s t : ℕ) → beq (eqb s t) (eqb a b) ≡ true → s ≡ t → a ≡ b
+    go s t both is = grind_qf
+
+-- Two lists that end with one more element each.
+ends : (xs ys : List ℕ) (x y : ℕ) → length xs ≡ length ys → xs ++ [ x ] ≡ ys ++ [ y ] → (xs ≡ ys) × (x ≡ y)
+ends [] [] x y len is = (refl, ap (λ l. get_or l 0 0) is)
+ends [] (b ∷ ys) x y len is = absurd omega
+ends (a ∷ xs) [] x y len is = absurd omega
+ends (a ∷ xs) (b ∷ ys) x y len is =
+    let rest = ends xs ys x y omega (ap (drop 1) is) in
+    let first : a ≡ b = ap (λ l. get_or l 0 0) is in
+    (ap₂ (λ a r. a ∷ r) first rest.0, rest.1)
+
+power : (c : ℕ) → 32 ^ suc c ≡ 32 * 32 ^ c
+power c = grind
+
+pub base32-injective : (c a b : ℕ) → a < 32 ^ c → b < 32 ^ c → base32 c a ≡ base32 c b → a ≡ b
+base32-injective zero a b small less _ =
+    let one : 32 ^ zero ≡ 1 = refl in omega (one, small, less)
+base32-injective (suc c) a b small less is =
+    let parts = ends (base32 c (a / 32)) (base32 c (b / 32)) _ _
+      (length-base32 c (a / 32) ∙ sym (length-base32 c (b / 32))) is in
+    let low = symbol-injective (a % 32) (b % 32) omega omega parts.1 in
+    let sa : a / 32 < 32 ^ c = omega (power c, small) in
+    let sb : b / 32 < 32 ^ c = omega (power c, less) in
+    let high = base32-injective c (a / 32) (b / 32) sa sb parts.0 in
+    omega only (low, high)
+
+pub base32-bound : (c m d : ℕ) → m < 32 ^ c → d < 32 → m * 32 + d < 32 ^ suc c
+base32-bound c m d small less = omega (power c, small, less)
+
+-- Each digit is one of the 32.
+pub at_base32 : (c n i : ℕ) → i < c → (k : ℕ) × (k < 32) × (get_or (base32 c n) i 0 ≡ get_or alphabet k 0)
+at_base32 zero n i below = absurd omega
+at_base32 (suc c) n i below =
+    let len = length-base32 c (n / 32) in
+    let cases : (i < c) ⊎ (i ≡ c) = omega in
+    elim cases [
+    | inl less ↦
+      let it = at_base32 c (n / 32) i less in
+      (it.0, it.1, get_or-append (base32 c (n / 32)) _ 0 i (omega (len, less)) ∙ it.2)
+    | inr is ↦
+      let first : i - length (base32 c (n / 32)) ≡ 0 = omega (len, is) in
+      (n % 32, omega,
+        get_or-append_right (base32 c (n / 32)) _ 0 i (omega (len, is))
+          ∙ ap (λ j. get_or [ get_or alphabet (n % 32) 0 ] j 0) first)
+    ]
+
+-- ---- Numbers of bytes
+
+pub number-bound : (l : List ℕ) → AllBytes l → of_big_endian l < 256 ^ length l
+number-bound [] _ = omega
+number-bound (b ∷ l) all =
+    let rest = number-bound l (tail_bytes b l all) in
+    below b (256 ^ length l) (of_big_endian l) (all 0 omega) rest (grind)
+  where
+    below : (b K v : ℕ) → b < 256 → v < K → {P : ℕ} → P ≡ 256 * K → b * K + v < P
+    below b K v small less is =
+        let more : (d : ℕ) × (b + d ≡ 255) = (255 - b, omega) in
+        let all : 255 * K ≡ b * K + more.0 * K = ap (λ n. n * K) (sym more.1) ∙ omega in
+        omega (all, less, is)
+
+first_digit : (K b v c w : ℕ) → v < K → w < K → b * K + v ≡ c * K + w → (b ≡ c) × (v ≡ w)
+first_digit K b v c w small less is =
+    let cases : (b < c) ⊎ (c < b) ⊎ (b ≡ c) = omega in
+    elim cases [
+    | inl lt ↦ absurd (apart b v c w small is lt)
+    | inr (inl gt) ↦ absurd (apart c w b v less (sym is) gt)
+    | inr (inr same) ↦ (same, omega (ap (λ n. n * K) same, is))
+    ]
+  where
+    apart : (b v c w : ℕ) → v < K → b * K + v ≡ c * K + w → b < c → ⊥
+    apart b v c w small is lt =
+        let more : (d : ℕ) × (suc b + d ≡ c) = (c - suc b, omega) in
+        let all : c * K ≡ b * K + K + more.0 * K = ap (λ n. n * K) (sym more.1) ∙ omega in
+        omega (all, small, is)
+
+pub number-injective : (xs ys : List ℕ) → length xs ≡ length ys → AllBytes xs → AllBytes ys
+    → of_big_endian xs ≡ of_big_endian ys → xs ≡ ys
+number-injective [] [] _ _ _ _ = refl
+number-injective [] (y ∷ ys) len _ _ _ = absurd omega
+number-injective (x ∷ xs) [] len _ _ _ = absurd omega
+number-injective (x ∷ xs) (y ∷ ys) len all every is =
+    let more : length xs ≡ length ys = omega in
+    let bx = number-bound xs (tail_bytes x xs all) in
+    let by : of_big_endian ys < 256 ^ length xs =
+      rw more (number-bound ys (tail_bytes y ys every)) in
+    let same = first_digit (256 ^ length xs) x (of_big_endian xs) y (of_big_endian ys) bx by
+      (is ∙ ap (λ n. y * 256 ^ n + of_big_endian ys) (sym more)) in
+    ap₂ (λ a r. a ∷ r) same.0
+      (number-injective xs ys more (tail_bytes x xs all) (tail_bytes y ys every) same.1)
+
+pub big_endian-bytes : (c n : ℕ) → AllBytes (big_endian c n)
+big_endian-bytes zero n i below = absurd omega
+big_endian-bytes (suc c) n zero below = omega
+big_endian-bytes (suc c) n (suc i) below = big_endian-bytes c n i omega
+
+-- ---- The forms of a UUID
+
+pub length-hyphenated : (id : List ℕ) → length id ≡ 16 → length (hyphenated false id) ≡ 36
+length-hyphenated id len = omega (lengths, length-hex false id)
+
+-- The text's length tells the form.
+pub forms : (t id : List ℕ) → length id ≡ 16 → StandsFor t id
+    → ((length t ≡ 32) × (lower t ≡ hex false id))
+      ⊎ ((length t ≡ 36) × (lower t ≡ hyphenated false id))
+      ⊎ ((length t ≡ 38) × (lower t ≡ 123 ∷ hyphenated false id ++ [ 125 ]))
+      ⊎ ((length t ≡ 45) × (lower t ≡ urn ++ hyphenated false id))
+forms t id len (inl is) =
+    inl (sym (length-map t lower_byte) ∙ ap length is ∙ length-hex false id ∙ omega len, is)
+forms t id len (inr (inl is)) =
+    inr (inl (sym (length-map t lower_byte) ∙ ap length is ∙ length-hyphenated id len, is))
+forms t id len (inr (inr (inl is))) =
+    let all : length (123 ∷ hyphenated false id ++ [ 125 ]) ≡ 38 =
+      omega (length-append (hyphenated false id) [ 125 ], length-hyphenated id len) in
+    inr (inr (inl (sym (length-map t lower_byte) ∙ ap length is ∙ all, is)))
+forms t id len (inr (inr (inr is))) =
+    let all : length (urn ++ hyphenated false id) ≡ 45 =
+      omega (length-append urn (hyphenated false id), length-hyphenated id len) in
+    inr (inr (inr (sym (length-map t lower_byte) ∙ ap length is ∙ all, is)))
+
+-- Where the hyphens are.
+pub hyphens : (id : List ℕ) → length id ≡ 16
+    → (get_or (hyphenated false id) 8 0 ≡ 45) × (get_or (hyphenated false id) 13 0 ≡ 45)
+      × (get_or (hyphenated false id) 18 0 ≡ 45) × (get_or (hyphenated false id) 23 0 ≡ 45)
+hyphens id len =
+    let all = spelled-is 16 id len in
+    (ap (λ l. get_or (hyphenated false l) 8 0) all, ap (λ l. get_or (hyphenated false l) 13 0) all,
+     ap (λ l. get_or (hyphenated false l) 18 0) all, ap (λ l. get_or (hyphenated false l) 23 0) all)
+
+-- What lies between the braces.
+pub inside : (t h : List ℕ) → length h ≡ 36 → lower t ≡ 123 ∷ h ++ [ 125 ] → lower (drop 1 (take 37 t)) ≡ h
+inside t h len is =
+    map-drop lower_byte 1 (take 37 t) ∙ ap (drop 1) (map-take lower_byte 37 t ∙ ap (take 37) is)
+      ∙ take-append_of_le 36 h [ 125 ] (omega len) ∙ take_of_length-le h {i = 36} (omega len)
+
+pub braces : (t : List ℕ) → length t ≡ 38 → get_elem? t 0 ≡ some 123 → get_elem? t 37 ≡ some 125
+    → t ≡ 123 ∷ drop 1 (take 37 t) ++ [ 125 ]
+braces [] len _ _ = absurd omega
+braces (x ∷ t) len first last =
+    let opens : x ≡ 123 = cc in
+    let whole : take 37 t ≡ t = take_of_length-le t {i = 37} omega in
+    ap₂ (λ a r. a ∷ r) opens (sym whole ∙ take_at t 36 last)
+
+pub braced : (t h : List ℕ) → length t ≡ 38 → get_elem? t 0 ≡ some 123 → get_elem? t 37 ≡ some 125
+    → lower (drop 1 (take 37 t)) ≡ h → lower t ≡ 123 ∷ h ++ [ 125 ]
+braced t h len first last is =
+    ap lower (braces t len first last)
+      ∙ ap (λ r. 123 ∷ r) (map-append lower_byte (drop 1 (take 37 t)) [ 125 ] ∙ ap (λ r. r ++ [ 125 ]) is)
+
+pub brace_stays : (c : ℕ) → lower_byte c ≡ 123 → c ≡ 123
+brace_stays c is = grind
+
+pub end_brace_stays : (c : ℕ) → lower_byte c ≡ 125 → c ≡ 125
+end_brace_stays c is = grind
+
+pub last_brace : (h : List ℕ) → length h ≡ 36 → get_or (123 ∷ h ++ [ 125 ]) 37 0 ≡ 125
+last_brace h len =
+    let none : 36 - length h ≡ 0 = omega in
+    get_or-append_right h [ 125 ] 0 36 (omega len) ∙ ap (λ n. get_or [ 125 ] n 0) none

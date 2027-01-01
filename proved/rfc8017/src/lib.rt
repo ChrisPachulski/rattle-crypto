@@ -1,0 +1,4 @@
+//! RFC 8017's RSASSA-PKCS1-v1_5 verification, as AnTT definitions in `specs/`.
+
+#![targets("x86_64-linux")]
+#![total]

@@ -1,0 +1,6 @@
+-- What the contracts of src/ name, as `specs.NAME`.
+pub mod Rfc4648
+pub from Rfc4648 use *
+pub mod Words
+pub mod Lemmas
+pub from Words use *

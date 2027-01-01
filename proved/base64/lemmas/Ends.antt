@@ -1,0 +1,192 @@
+-- The last characters of a text and the last bytes of an input, of which there are few.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.Bits use bit_and-two-pow-sub-one
+from native.List use drop_of_length-le, get_elem?
+from std.List use append-nil
+from std.Path use ap, ◌∙◌
+from std.Path use sym as flip
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.crypto_base64.types use DecodeError, InvalidByte, InvalidLength, Padding
+from Rattle.crypto_base64.specs.Rfc4648 use
+    Answer, PAD, and_then, decode_from, encode, end2, end3, one, quad, sym, two, val
+from Rattle.crypto_base64.specs.Words use ONES, ends, of_le, values, values_raw, wrongs, wrongs_raw
+from Rattle.crypto_base64.specs.Lemmas.Lanes use Eight, lanes
+from Rattle.crypto_base64.specs.Lemmas.Lanewise use val-of, values-lanes, wrongs-lanes
+from Rattle.crypto_base64.specs.Lemmas.Groups use values-with, wrongs-with
+from Rattle.crypto_base64.specs.Lemmas.Exact use sym-val
+
+-- ---- What is left of a list
+
+next : (l : List ℕ) (i j c : ℕ) → i + j < length l → get_elem? l (i + j) ≡ Some c → drop (i + j) l ≡ c ∷ drop (i + suc j) l
+next l i j c h e =
+    let s : i + j + 1 ≡ i + suc j = omega in
+    drop_next l (i + j) e ∙ ap (λ k. c ∷ drop k l) s
+
+pub none-left : (l : List ℕ) (i : ℕ) → length l ≡ i → drop i l ≡ []
+none-left l i h = drop_of_length-le l {i = i} omega
+
+pub drop1 : (l : List ℕ) (i a : ℕ) → get_elem? l i ≡ Some a → length l ≡ i + 1 → drop i l ≡ [ a ]
+drop1 l i a e0 h = drop_next l i e0 ∙ ap (λ t. a ∷ t) (none-left l (i + 1) h)
+
+pub drop2 : (l : List ℕ) (i a b : ℕ) → get_elem? l i ≡ Some a → get_elem? l (i + 1) ≡ Some b
+    → length l ≡ i + 2 → drop i l ≡ [ a, b ]
+drop2 l i a b e0 e1 h =
+    let s : i + 1 + 1 ≡ i + 2 = omega in
+    drop_next l i e0 ∙ ap (λ t. a ∷ t) (drop1 l (i + 1) b e1 omega)
+
+pub drop3 : (l : List ℕ) (i a b c : ℕ) → get_elem? l i ≡ Some a → get_elem? l (i + 1) ≡ Some b
+    → get_elem? l (i + 2) ≡ Some c → length l ≡ i + 3 → drop i l ≡ [ a, b, c ]
+drop3 l i a b c e0 e1 e2 h =
+    let s : i + 2 ≡ i + 1 + 1 = omega in
+    drop_next l i e0 ∙ ap (λ t. a ∷ t) (drop2 l (i + 1) b c e1 (ap (get_elem? l) (flip s) ∙ e2) omega)
+
+pub drop4-all : (l : List ℕ) (i a b c d : ℕ) → get_elem? l i ≡ Some a → get_elem? l (i + 1) ≡ Some b
+    → get_elem? l (i + 2) ≡ Some c → get_elem? l (i + 3) ≡ Some d → length l ≡ i + 4 → drop i l ≡ [ a, b, c, d ]
+drop4-all l i a b c d e0 e1 e2 e3 h =
+    let s : i + 1 + 1 ≡ i + 2 = omega in
+    let t : i + 1 + 2 ≡ i + 3 = omega in
+    drop_next l i e0
+      ∙ ap (λ t. a ∷ t) (drop3 l (i + 1) b c d e1 (ap (get_elem? l) s ∙ e2) (ap (get_elem? l) t ∙ e3) omega)
+
+pub drop5 : (l : List ℕ) (i a b c d e : ℕ) → get_elem? l i ≡ Some a → get_elem? l (i + 1) ≡ Some b
+    → get_elem? l (i + 2) ≡ Some c → get_elem? l (i + 3) ≡ Some d → get_elem? l (i + 4) ≡ Some e
+    → length l ≡ i + 5 → drop i l ≡ [ a, b, c, d, e ]
+drop5 l i a b c d e e0 e1 e2 e3 e4 h =
+    let s : i + 1 + 1 ≡ i + 2 = omega in
+    let t : i + 1 + 2 ≡ i + 3 = omega in
+    let u : i + 1 + 3 ≡ i + 4 = omega in
+    drop_next l i e0
+      ∙ ap (λ t. a ∷ t) (drop4-all l (i + 1) b c d e e1 (ap (get_elem? l) s ∙ e2) (ap (get_elem? l) t ∙ e3)
+          (ap (get_elem? l) u ∙ e4) omega)
+
+-- ---- One character
+
+-- A word with c in its lowest byte and `A` in the others.
+abbrev pub alone : ℕ → ℕ
+alone c = 0x4141414141414100 + c
+
+a-right : (url : Bool) → wrongs url 1 (2 ^ 8) 65 ≡ 0
+unfolding wrongs
+a-right true = refl
+a-right false = refl
+
+alone-eight : (c : ℕ) → c < 256 → Eight 256 [ c, 65, 65, 65, 65, 65, 65, 65 ]
+alone-eight c h = ((h, (omega, (omega, (omega, (omega, (omega, (omega, (omega, tt)))))))), refl, refl)
+
+alone-wrong : (url : Bool) (c : ℕ) → c < 256 → wrongs_raw (ends url) (alone c) ≡ wrongs url 1 (2 ^ 8) c
+alone-wrong url c h =
+    let p : alone c ≡ lanes 8 (λ t. t) [ c, 65, 65, 65, 65, 65, 65, 65 ] = omega in
+    let z = a-right url in
+    let sum : lanes 8 (wrongs url 1 (2 ^ 8)) [ c, 65, 65, 65, 65, 65, 65, 65 ] ≡ wrongs url 1 (2 ^ 8) c = omega z in
+    wrongs-with url (alone c) ∙ (wrongs-lanes url [ c, 65, 65, 65, 65, 65, 65, 65 ] (alone-eight c h) (alone c) p ∙ sum)
+
+pub value-right : (url : Bool) (c : ℕ) → c < 256 → wrongs_raw (ends url) (alone c) ≡ 0
+    → Some (bit_and (values_raw (ends url) (alone c)) 255) ≡ val url c
+value-right url c h z =
+    let p : alone c ≡ lanes 8 (λ t. t) [ c, 65, 65, 65, 65, 65, 65, 65 ] = omega in
+    let w : wrongs url 1 (2 ^ 8) c ≡ 0 = flip (alone-wrong url c h) ∙ z in
+    let v = values-with url (alone c) ∙ values-lanes url [ c, 65, 65, 65, 65, 65, 65, 65 ] (alone-eight c h) (alone c) p in
+    elim (val-of url c h) [
+      inl (_, e) ↦
+        (let lt : values url 1 (2 ^ 8) c < 64 = (sym-val url c _ e).0 in
+         let m : bit_and (values_raw (ends url) (alone c)) 255 ≡ values_raw (ends url) (alone c) % 256 =
+               bit_and-two-pow-sub-one 8 _ in
+         let r : values_raw (ends url) (alone c) % 256 ≡ values url 1 (2 ^ 8) c = omega (v, lt) in
+         ap Some (m ∙ r) ∙ flip e)
+    | inr (n, _) ↦ absurd (n w)
+    ]
+
+pub value-wrong : (url : Bool) (c : ℕ) → c < 256 → wrongs_raw (ends url) (alone c) ≢ 0 → None ≡ val url c
+value-wrong url c h n = elim (val-of url c h) [
+    inl (w, _) ↦ absurd (n (alone-wrong url c h ∙ w))
+  | inr (_, e) ↦ flip e
+  ]
+
+pub val-small : (url : Bool) (c v : ℕ) → val url c ≡ Some v → v < 64
+val-small url c v e = (sym-val url c v e).0
+
+-- ---- The last characters. In each, `out` is what was decoded before them.
+
+mod _ (url : Bool) (mode : Padding) (n : ℕ) (out : List ℕ) where
+
+  abbrev pub After : List ℕ → Answer
+  After s = and_then (Ok out) (decode_from url mode n s)
+
+  pub first-wrong : (c0 : ℕ) (t : List ℕ) → val url c0 ≡ None → Err (InvalidByte n c0) ≡ After (c0 ∷ t)
+  first-wrong c0 [] h = rw h refl
+  first-wrong c0 (_ ∷ []) h = rw h refl
+  first-wrong c0 (_ ∷ (_ ∷ [])) h = rw h refl
+  first-wrong c0 (_ ∷ (_ ∷ (_ ∷ []))) h = rw h refl
+  first-wrong c0 (_ ∷ (_ ∷ (_ ∷ (_ ∷ _)))) h = rw h refl
+
+  pub second-wrong : (c0 c1 v0 : ℕ) (t : List ℕ) → val url c0 ≡ Some v0 → val url c1 ≡ None
+      → Err (InvalidByte (n + 1) c1) ≡ After (c0 ∷ (c1 ∷ t))
+  second-wrong c0 c1 v0 [] h0 h = rw (h0, h) refl
+  second-wrong c0 c1 v0 (_ ∷ []) h0 h = rw (h0, h) refl
+  second-wrong c0 c1 v0 (_ ∷ (_ ∷ [])) h0 h = rw (h0, h) refl
+  second-wrong c0 c1 v0 (_ ∷ (_ ∷ (_ ∷ _))) h0 h = rw (h0, h) refl
+
+  not-pad : (c : ℕ) → c ≢ 61 → eqb c 61 ≡ false
+  not-pad c h = grind
+
+  pub third-wrong : (c0 c1 c2 v0 v1 : ℕ) (t : List ℕ) → val url c0 ≡ Some v0 → val url c1 ≡ Some v1 → c2 ≢ 61
+      → val url c2 ≡ None → Err (InvalidByte (n + 2) c2) ≡ After (c0 ∷ (c1 ∷ (c2 ∷ t)))
+  third-wrong c0 c1 c2 v0 v1 [] h0 h1 p h = rw (h0, h1, not-pad c2 p, h) refl
+  third-wrong c0 c1 c2 v0 v1 (_ ∷ []) h0 h1 p h = rw (h0, h1, not-pad c2 p, h) refl
+  third-wrong c0 c1 c2 v0 v1 (_ ∷ (_ ∷ _)) h0 h1 p h = rw (h0, h1, h) refl
+
+  pub last-one : (c0 v0 : ℕ) → val url c0 ≡ Some v0 → Err (InvalidLength (n + 1)) ≡ After [ c0 ]
+  last-one c0 v0 h0 = rw h0 refl
+
+  pub last-two : (c0 c1 v0 v1 : ℕ) → val url c0 ≡ Some v0 → val url c1 ≡ Some v1
+      → and_then (Ok out) (end2 mode n c1 v0 v1 0) ≡ After [ c0, c1 ]
+  last-two c0 c1 v0 v1 h0 h1 = rw (h0, h1) refl
+
+  pub last-two-pad : (c0 c1 v0 v1 : ℕ) → val url c0 ≡ Some v0 → val url c1 ≡ Some v1
+      → and_then (Ok out) (end2 mode n c1 v0 v1 1) ≡ After [ c0, c1, 61 ]
+  last-two-pad c0 c1 v0 v1 h0 h1 = rw (h0, h1) refl
+
+  pub last-two-pads : (c0 c1 v0 v1 : ℕ) → val url c0 ≡ Some v0 → val url c1 ≡ Some v1
+      → and_then (Ok out) (end2 mode n c1 v0 v1 2) ≡ After [ c0, c1, 61, 61 ]
+  last-two-pads c0 c1 v0 v1 h0 h1 = rw (h0, h1) refl
+
+  pub pad-before : (c0 c1 c3 v0 v1 : ℕ) → val url c0 ≡ Some v0 → val url c1 ≡ Some v1 → c3 ≢ 61
+      → Err (InvalidByte (n + 2) 61) ≡ After [ c0, c1, 61, c3 ]
+  pad-before c0 c1 c3 v0 v1 h0 h1 p = rw (h0, h1, not-pad c3 p) refl
+
+  pub last-three : (c0 c1 c2 v0 v1 v2 : ℕ) → val url c0 ≡ Some v0 → val url c1 ≡ Some v1 → c2 ≢ 61
+      → val url c2 ≡ Some v2 → and_then (Ok out) (end3 mode n c2 v0 v1 v2 0) ≡ After [ c0, c1, c2 ]
+  last-three c0 c1 c2 v0 v1 v2 h0 h1 p h2 = rw (h0, h1, not-pad c2 p, h2) refl
+
+  pub last-three-pad : (c0 c1 c2 v0 v1 v2 : ℕ) → val url c0 ≡ Some v0 → val url c1 ≡ Some v1 → c2 ≢ 61
+      → val url c2 ≡ Some v2 → and_then (Ok out) (end3 mode n c2 v0 v1 v2 1) ≡ After [ c0, c1, c2, 61 ]
+  last-three-pad c0 c1 c2 v0 v1 v2 h0 h1 p h2 = rw (h0, h1, not-pad c2 p, h2) refl
+
+  pub fourth-wrong : (c0 c1 c2 c3 v0 v1 v2 : ℕ) → val url c0 ≡ Some v0 → val url c1 ≡ Some v1 → c2 ≢ 61
+      → val url c2 ≡ Some v2 → c3 ≢ 61 → val url c3 ≡ None
+      → Err (InvalidByte (n + 3) c3) ≡ After [ c0, c1, c2, c3 ]
+  fourth-wrong c0 c1 c2 c3 v0 v1 v2 h0 h1 p h2 q h3 = rw (h0, h1, not-pad c2 p, h2, not-pad c3 q, h3) refl
+
+  pub last-four : (c0 c1 c2 c3 v0 v1 v2 v3 : ℕ) → val url c0 ≡ Some v0 → val url c1 ≡ Some v1 → c2 ≢ 61
+      → val url c2 ≡ Some v2 → c3 ≢ 61 → val url c3 ≡ Some v3
+      → Ok (out ++ [ v0 * 4 + v1 / 16, v1 % 16 * 16 + v2 / 4, v2 % 4 * 64 + v3 ]) ≡ After [ c0, c1, c2, c3 ]
+  last-four c0 c1 c2 c3 v0 v1 v2 v3 h0 h1 p h2 q h3 = rw (h0, h1, not-pad c2 p, h2, not-pad c3 q, h3) refl
+
+-- ---- The last bytes. What isn't there is 0.
+
+zero-low : (a : ℕ) → a * 16 + 0 / 16 ≡ a * 16
+zero-low a = omega
+
+zero-mid : (b : ℕ) → b * 4 + 0 / 64 ≡ b * 4
+zero-mid b = omega
+
+pub one-of-quad : (url : Bool) (a : ℕ) (r : List ℕ) → take 2 (quad url a 0 0 ++ r) ≡ one url a
+one-of-quad url a r = λ i. [ sym url (a / 4), sym url (zero-low (a % 4) i) ]
+
+pub two-of-quad : (url : Bool) (a b : ℕ) (r : List ℕ) → take 3 (quad url a b 0 ++ r) ≡ two url a b
+two-of-quad url a b r = λ i. [ sym url (a / 4), sym url (a % 4 * 16 + b / 16), sym url (zero-mid (b % 16) i) ]

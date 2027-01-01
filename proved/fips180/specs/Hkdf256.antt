@@ -1,0 +1,33 @@
+-- HKDF (RFC 5869, May 2010) with SHA-256, so HashLen is 32.
+--
+-- After rfc9846/keys/specs/Hkdf.antt of github.com/mikekelly/rattle-tls at commit 567e629
+-- (copyright 2026 Mike Kelly, MIT License), which has it for SHA-384. Modified for rattle-crypto,
+-- 2026-12-31: the hash is SHA-256, and T(i) is a function of i, as §2.3 writes it.
+--
+-- It imports only AnTT's own libraries, and Hmac256.antt.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌
+from native.List use take
+from std.List use List, [], ◌++◌, ◌∷◌
+from Rattle.crypto_fips180.specs.Hmac256 use hmac
+
+-- §2.2: PRK = HMAC-Hash(salt, IKM). A salt that is not provided is 32 zero bytes there, and the
+-- empty one gives the same PRK, since HMAC pads the key with zeros (lemmas/KatsMac256.antt).
+abbrev pub hkdf_extract : List ℕ → List ℕ → List ℕ
+hkdf_extract salt ikm = hmac salt ikm
+
+-- §2.3: T(0) is the empty string, and T(i) = HMAC-Hash(PRK, T(i − 1) ‖ info ‖ i), where i is a
+-- single octet.
+abbrev pub output_block : List ℕ → List ℕ → ℕ → List ℕ
+output_block prk info zero = []
+output_block prk info (suc i) = hmac prk (output_block prk info i ++ info ++ [ suc i ])
+
+-- T(1) ‖ … ‖ T(n).
+abbrev pub output_blocks : List ℕ → List ℕ → ℕ → List ℕ
+output_blocks prk info zero = []
+output_blocks prk info (suc n) = output_blocks prk info n ++ output_block prk info (suc n)
+
+-- §2.3: N = ceil(L / HashLen), and OKM is the first L octets of T(1) ‖ … ‖ T(N). RFC 5869 allows
+-- L ≤ 255 · HashLen, which keeps i a single octet. Beyond that this is not HKDF.
+abbrev pub hkdf_expand : List ℕ → List ℕ → ℕ → List ℕ
+hkdf_expand prk info l = take l (output_blocks prk info ((l + 31) / 32))

@@ -1,0 +1,224 @@
+-- What one turn of each loop over limbs or octets does, and what the loop comes to.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use ltb
+from native.List use
+    get_elem?, get_or, get_or-set-ne, length, length-set, set, take, take-suc
+from native.Nat use mul-le-mul_right, pow-suc
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.crypto_rfc8017.specs.Rsa use OS2IP
+from Rattle.crypto_rfc8017.specs.Lemmas.Octets use OS2IP-append
+from Rattle.crypto_rsa.specs.Limbs use low, value, word
+from Rattle.crypto_rsa.specs.Lemmas.Rows use in_row
+from Rattle.crypto_rsa.specs.Lemmas.Values use Words, at, low-bound, low-written, value-low, value-snoc
+
+-- ── Octets ────────────────────────────────────────────────────────────────────────────────────
+
+-- One more octet, as Horner's scheme takes it.
+pub horner : (xs : List ℕ) (i i' x : ℕ) → get_elem? xs i ≡ some x → i < length xs → i' ≡ suc i →
+    OS2IP (take i' xs) ≡ OS2IP (take i xs) * 256 + x
+horner xs i i' x e h n =
+    ap (λ k. OS2IP (take k xs)) n ∙ ap OS2IP (take-suc xs i 0 h)
+      ∙ OS2IP-append (take i xs) [ get_or xs i 0 ]
+      ∙ ap (λ y. OS2IP (take i xs) * 256 ^ 1 + (y * 256 ^ 0 + 0)) (at xs i e) ∙ omega
+
+pub octet-step : (v i i' x : ℕ) → v < 256 ^ i → x < 256 → i' ≡ suc i → v * 256 + x < 256 ^ i'
+octet-step v i i' x h o n =
+    subst (λ k. v * 256 + x < 256 ^ k) (sym n) (omega (pow-suc 256 i, mul-le-mul_right 256 h))
+
+pub eight : (b : List ℕ) (at b0 b1 b2 b3 b4 b5 b6 b7 : ℕ) → at + 8 ≤ length b →
+    get_elem? b at ≡ some b0 → get_elem? b (at + 1) ≡ some b1 → get_elem? b (at + 2) ≡ some b2 →
+    get_elem? b (at + 3) ≡ some b3 → get_elem? b (at + 4) ≡ some b4 → get_elem? b (at + 5) ≡ some b5 →
+    get_elem? b (at + 6) ≡ some b6 → get_elem? b (at + 7) ≡ some b7 →
+    OS2IP (take (at + 8) b) ≡ OS2IP (take at b) * word + OS2IP [ b0, b1, b2, b3, b4, b5, b6, b7 ]
+eight b i b0 b1 b2 b3 b4 b5 b6 b7 h e0 e1 e2 e3 e4 e5 e6 e7 =
+    let h0 = horner b i (i + 1) b0 e0 omega omega in
+    let h1 = horner b (i + 1) (i + 2) b1 e1 omega omega in
+    let h2 = horner b (i + 2) (i + 3) b2 e2 omega omega in
+    let h3 = horner b (i + 3) (i + 4) b3 e3 omega omega in
+    let h4 = horner b (i + 4) (i + 5) b4 e4 omega omega in
+    let h5 = horner b (i + 5) (i + 6) b5 e5 omega omega in
+    let h6 = horner b (i + 6) (i + 7) b6 e6 omega omega in
+    let h7 = horner b (i + 7) (i + 8) b7 e7 omega omega in
+    omega only (h0, h1, h2, h3, h4, h5, h6, h7)
+
+-- A limb more, which takes what the octets count that it holds.
+pub limb-taken : (limbs limbs' : List ℕ) (v rest rest' whole : ℕ) → limbs' ≡ limbs ++ [ v ] →
+    rest ≡ rest' * word + v → value limbs + rest * word ^ length limbs ≡ whole →
+    value limbs' + rest' * word ^ length limbs' ≡ whole
+limb-taken limbs limbs' v rest rest' whole e r before =
+    subst (λ l. value l + rest' * word ^ length l ≡ whole) (sym e)
+      (ap₂ (λ a k. a + rest' * word ^ k) (value-snoc limbs v) (native.List.length-append limbs [ v ])
+        ∙ step ∙ ap (λ z. value limbs + z * word ^ length limbs) (sym r) ∙ before)
+  where
+    step : value limbs + v * word ^ length limbs + rest' * word ^ (length limbs + 1)
+        ≡ value limbs + (rest' * word + v) * word ^ length limbs
+    step = omega
+
+-- ── Loops that write the limb they have read ──────────────────────────────────────────────────
+
+tail-kept : (cur orig : List ℕ) (i i' d : ℕ) → i' ≡ suc i →
+    ((j : ℕ) → i ≤ j → get_or cur j 0 ≡ get_or orig j 0) →
+    (j : ℕ) → i' ≤ j → get_or (set cur i d) j 0 ≡ get_or orig j 0
+tail-kept cur orig i i' d n same j h = get_or-set-ne cur i j d 0 omega ∙ same j omega
+
+pub subtract-step : (cur orig amount : List ℕ) (i i' borrow borrow' v a d : ℕ) →
+    (length cur ≡ length orig)
+    × ((j : ℕ) → i ≤ j → get_or cur j 0 ≡ get_or orig j 0)
+    × (borrow ≤ 1)
+    × (low i cur + low i amount ≡ low i orig + borrow * word ^ i) →
+    i < length cur → get_elem? cur i ≡ some v → get_elem? amount i ≡ some a → i' ≡ suc i →
+    borrow' ≤ 1 → d + a + borrow ≡ v + borrow' * word →
+    (length (set cur i d) ≡ length orig)
+    × ((j : ℕ) → i' ≤ j → get_or (set cur i d) j 0 ≡ get_or orig j 0)
+    × (borrow' ≤ 1)
+    × (low i' (set cur i d) + low i' amount ≡ low i' orig + borrow' * word ^ i')
+subtract-step cur orig amount i i' borrow borrow' v a d (l, same, b, sum) h ev ea n b' e =
+    let W = word ^ i in
+    let ov : get_or orig i 0 ≡ v = sym (same i omega) ∙ at cur i ev in
+    let whole : low i cur + d * W + (low i amount + a * W) ≡ low i orig + v * W + borrow' * (W * word) =
+        omega only (sum, ap (λ z. z * W) e) in
+    (length-set cur i d ∙ l, tail-kept cur orig i i' d n same, b',
+      subst (λ k. low k (set cur i d) + low k amount ≡ low k orig + borrow' * word ^ k) (sym n)
+        (ap₂ (λ x y. x + (low i amount + y * W)) (low-written i cur d h) (at amount i ea)
+          ∙ whole
+          ∙ ap₂ (λ x y. low i orig + x * W + borrow' * y) (sym ov) (sym (pow-suc word i))))
+
+pub double-step : (cur orig : List ℕ) (i i' carry carry' v d : ℕ) →
+    (length cur ≡ length orig)
+    × ((j : ℕ) → i ≤ j → get_or cur j 0 ≡ get_or orig j 0)
+    × (carry ≤ 1)
+    × (low i cur + carry * word ^ i ≡ 2 * low i orig) →
+    i < length cur → get_elem? cur i ≡ some v → i' ≡ suc i → carry' ≤ 1 → d + carry' * word ≡ 2 * v + carry →
+    (length (set cur i d) ≡ length orig)
+    × ((j : ℕ) → i' ≤ j → get_or (set cur i d) j 0 ≡ get_or orig j 0)
+    × (carry' ≤ 1)
+    × (low i' (set cur i d) + carry' * word ^ i' ≡ 2 * low i' orig)
+double-step cur orig i i' carry carry' v d (l, same, c, sum) h ev n c' e =
+    let W = word ^ i in
+    let ov : get_or orig i 0 ≡ v = sym (same i omega) ∙ at cur i ev in
+    let whole : low i cur + d * W + carry' * (W * word) ≡ 2 * (low i orig + v * W) =
+        omega only (sum, ap (λ z. z * W) e) in
+    (length-set cur i d ∙ l, tail-kept cur orig i i' d n same, c',
+      subst (λ k. low k (set cur i d) + carry' * word ^ k ≡ 2 * low k orig) (sym n)
+        (ap₂ (λ x y. x + carry' * y) (low-written i cur d h) (pow-suc word i)
+          ∙ whole
+          ∙ ap (λ x. 2 * (low i orig + x * W)) (sym ov)))
+
+pub row-step : (cur orig right modulus : List ℕ) (i i' l m c c' s r n : ℕ) →
+    (length cur ≡ length orig)
+    × ((j : ℕ) → i ≤ j → get_or cur j 0 ≡ get_or orig j 0)
+    × (word * low i cur + (c + c') * (word ^ i * word)
+        ≡ low (suc i) orig + l * low (suc i) right + m * low (suc i) modulus) →
+    i < length cur → get_elem? cur (i + 1) ≡ some s → get_elem? right (i + 1) ≡ some r →
+    get_elem? modulus (i + 1) ≡ some n → i' ≡ suc i →
+    let product = s + l * r + c in
+    let total = product % word + m * n + c' in
+    let new = set cur i (total % word) in
+    (length new ≡ length orig)
+    × ((j : ℕ) → i' ≤ j → get_or new j 0 ≡ get_or orig j 0)
+    × (word * low i' new + (product / word + total / word) * (word ^ i' * word)
+        ≡ low (suc i') orig + l * low (suc i') right + m * low (suc i') modulus)
+row-step cur orig right modulus i i' l m c c' s r n (len, same, sum) h es er en next =
+    let P = word ^ i in
+    let product = s + l * r + c in
+    let total = product % word + m * n + c' in
+    let t = total % word in
+    let new = set cur i t in
+    let up : i + 1 ≡ suc i = omega in
+    let read : (xs : List ℕ) (x : ℕ) → get_elem? xs (i + 1) ≡ some x → x ≡ get_or xs (suc i) 0 = λ xs x e.
+        sym (at xs (i + 1) e) ∙ ap (λ k. get_or xs k 0) up in
+    let os : s ≡ get_or orig (suc i) 0 = read cur s es ∙ same (suc i) omega in
+    let grown : (xs : List ℕ) (x : ℕ) → x ≡ get_or xs (suc i) 0 →
+        low (suc i) xs + x * (P * word) ≡ low (suc (suc i)) xs = λ xs x e.
+        ap₂ (λ a b. low (suc i) xs + a * b) e (sym (pow-suc word i)) in
+    (length-set cur i t ∙ len, tail-kept cur orig i i' t next same,
+      subst (λ k. word * low k new + (product / word + total / word) * (word ^ k * word)
+          ≡ low (suc k) orig + l * low (suc k) right + m * low (suc k) modulus) (sym next)
+        (ap₂ (λ a b. word * a + (product / word + total / word) * (b * word)) (low-written i cur t h) (pow-suc word i)
+          ∙ in_row P (low i cur) (low (suc i) orig) (low (suc i) right) (low (suc i) modulus) l m s r n c c' sum
+          ∙ ap₂ (λ a b. a + l * b + m * (low (suc i) modulus + n * (P * word))) (grown orig s os) (grown right r (read right r er))
+          ∙ ap (λ b. low (suc (suc i)) orig + l * low (suc (suc i)) right + m * b) (grown modulus n (read modulus n en))))
+
+-- ── Comparing ─────────────────────────────────────────────────────────────────────────────────
+
+-- The highest limb that differs decides.
+pub higher : (left right : List ℕ) (i l r : ℕ) → Words left → i < length left →
+    value left + low (suc i) right ≡ value right + low (suc i) left →
+    get_elem? left i ≡ some l → get_elem? right i ≡ some r → l < r → value left < value right
+higher left right i l r w h same el er lt =
+    let b : low i left < word ^ i = low-bound i left w omega in
+    let e : value left + (low i right + r * word ^ i) ≡ value right + (low i left + l * word ^ i) =
+        ap (λ z. value left + (low i right + z * word ^ i)) (sym (at right i er)) ∙ same
+          ∙ ap (λ z. value right + (low i left + z * word ^ i)) (at left i el) in
+    omega only (b, e, mul-le-mul_right (word ^ i) lt)
+
+pub decides : (left right : List ℕ) (i l r : ℕ) → Words left → Words right → length left ≡ length right → i < length left →
+    value left + low (suc i) right ≡ value right + low (suc i) left →
+    get_elem? left i ≡ some l → get_elem? right i ≡ some r → l ≢ r →
+    (ltb l r ≡ true) ↔ (value left < value right)
+decides left right i l r wl wr len h same el er ne =
+    let up : l < r → value left < value right = higher left right i l r wl h same el er in
+    let down : r < l → value right < value left = higher right left i r l wr omega (sym same) er el in
+    let cases : (l < r) ⊎ (r < l) = omega in
+    (λ t. let lt : l < r = grind only t in up lt,
+     λ v. elim cases [ inl lt ↦ grind only lt | inr gt ↦ absurd (omega only (v, down gt)) ])
+
+-- ── Where the loops over limbs begin and end ──────────────────────────────────────────────────
+
+pub words-begin : (b limbs : List ℕ) (end : ℕ) → limbs ≡ [] → end ≡ length b →
+    (8 * length limbs + end ≡ length b) × (value limbs + OS2IP (take end b) * word ^ length limbs ≡ OS2IP b)
+words-begin b limbs end l e =
+    (ap (λ x. 8 * length x + end) l ∙ omega,
+      ap₂ (λ x k. value x + OS2IP (take k b) * word ^ length x) l e
+        ∙ ap (λ x. 0 + OS2IP x * word ^ 0) (native.List.take-length b) ∙ omega)
+
+pub words-turn : (b limbs limbs' : List ℕ) (end end' v b0 b1 b2 b3 b4 b5 b6 b7 : ℕ) →
+    (8 * length limbs + end ≡ length b) × (value limbs + OS2IP (take end b) * word ^ length limbs ≡ OS2IP b) →
+    8 ≤ end → end' ≡ end - 8 → limbs' ≡ limbs ++ [ v ] → v ≡ OS2IP [ b0, b1, b2, b3, b4, b5, b6, b7 ] →
+    get_elem? b end' ≡ some b0 → get_elem? b (end' + 1) ≡ some b1 → get_elem? b (end' + 2) ≡ some b2 →
+    get_elem? b (end' + 3) ≡ some b3 → get_elem? b (end' + 4) ≡ some b4 → get_elem? b (end' + 5) ≡ some b5 →
+    get_elem? b (end' + 6) ≡ some b6 → get_elem? b (end' + 7) ≡ some b7 →
+    (8 * length limbs' + end' ≡ length b) × (value limbs' + OS2IP (take end' b) * word ^ length limbs' ≡ OS2IP b)
+words-turn b limbs limbs' end end' v b0 b1 b2 b3 b4 b5 b6 b7 (len, sum) h n l ev e0 e1 e2 e3 e4 e5 e6 e7 =
+    let grown : length limbs' ≡ length limbs + 1 = ap length l ∙ native.List.length-append limbs [ v ] in
+    let back : end ≡ end' + 8 = omega in
+    let r : OS2IP (take end b) ≡ OS2IP (take end' b) * word + v =
+        ap (λ k. OS2IP (take k b)) back
+          ∙ eight b end' b0 b1 b2 b3 b4 b5 b6 b7 (omega only (len, back)) e0 e1 e2 e3 e4 e5 e6 e7
+          ∙ ap (λ z. OS2IP (take end' b) * word + z) (sym ev) in
+    (omega only (len, grown, back), limb-taken limbs limbs' v (OS2IP (take end b)) (OS2IP (take end' b)) (OS2IP b) l r sum)
+
+-- The octets that are left fill no limb.
+pub words-rest : (b limbs limbs' : List ℕ) (end i top : ℕ) →
+    (8 * length limbs + end ≡ length b) × (value limbs + OS2IP (take end b) * word ^ length limbs ≡ OS2IP b) →
+    end < 8 → 0 < end → i ≡ end → top ≡ OS2IP (take i b) → limbs' ≡ limbs ++ [ top ] →
+    (value limbs' ≡ OS2IP b) × (length limbs' ≡ (length b + 7) / 8)
+words-rest b limbs limbs' end i top (len, sum) lt pos ie te l =
+    let grown : length limbs' ≡ length limbs + 1 = ap length l ∙ native.List.length-append limbs [ top ] in
+    (ap value l ∙ value-snoc limbs top
+      ∙ ap (λ z. value limbs + z * word ^ length limbs) (te ∙ ap (λ k. OS2IP (take k b)) ie) ∙ sum,
+     omega only (len, grown, lt, pos))
+
+pub words-done : (b limbs : List ℕ) (end : ℕ) →
+    (8 * length limbs + end ≡ length b) × (value limbs + OS2IP (take end b) * word ^ length limbs ≡ OS2IP b) →
+    end ≤ 0 → (value limbs ≡ OS2IP b) × (length limbs ≡ (length b + 7) / 8)
+words-done b limbs end (len, sum) z =
+    let none : OS2IP (take end b) * word ^ length limbs ≡ 0 =
+        ap (λ k. OS2IP (take k b) * word ^ length limbs) {x = end} {y = 0} omega ∙ omega in
+    (omega only (sum, none), omega only (len, z))
+
+pub low-whole : (xs : List ℕ) (i : ℕ) → length xs ≤ i → i ≤ length xs → low i xs ≡ value xs
+low-whole xs i a b = ap (λ k. low k xs) {x = i} {y = length xs} omega ∙ sym (value-low xs)
+
+-- A limb that isn't zero.
+pub positive : (xs : List ℕ) (i x : ℕ) → i < length xs → get_elem? xs i ≡ some x → x ≢ 0 → value xs ≢ 0
+positive (y ∷ xs) zero x h e ne z =
+    let same : y ≡ x = at (y ∷ xs) 0 e in omega only (same, z, ne)
+positive (y ∷ xs) (suc i) x h e ne z =
+    positive xs i x omega e ne (omega only z)
+positive [] i x h e ne z = absurd omega

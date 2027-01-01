@@ -1,0 +1,10 @@
+//! Text forms of bytes: hex digits, UUIDs and ULIDs, proved against the definitions in `specs/`.
+//!
+//! The parsers branch on the text that they read, so don't parse secrets with them.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod hex;
+pub mod ulid;
+pub mod uuid;

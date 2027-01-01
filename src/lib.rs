@@ -4,12 +4,12 @@
 //! Each module has the name of the crate it replaces, so code switches by
 //! changing `use sha2::Sha256` to `use rattle_crypto::sha2::Sha256`.
 //!
-//! Nothing here branches on, or indexes a table by, a key, a message or a MAC:
-//! AES is bitsliced, GHASH multiplies integers, and base64 computes its symbols.
-//! Where the processor has instructions for AES and GHASH, `kernels` calls C that
-//! uses them, with the same results.
-//! The two RSA modules are the exception. `signature` sees only public data, and
-//! `rsa_test_signing` is for tests.
+//! The primitives are in `proved/`, each proved to compute what its standard defines. This crate
+//! gives them the names of the usual crates, and adds nothing that computes, apart from
+//! `rsa_test_signing`, which is for tests, `rand` and the errors.
+//!
+//! Nothing here branches on, or indexes a table by, a key, a message or a MAC, as far as the source
+//! shows; that isn't proved. `signature` sees only public data.
 
 #![deny(unsafe_code)]
 
@@ -26,14 +26,7 @@ pub mod subtle;
 pub mod ulid;
 pub mod uuid;
 
-mod aes;
 mod bignum;
-mod ghash;
 mod hex;
 #[cfg(test)]
 mod test_keys;
-mod kernels;
-
-// Links the C for `kernels`. Rattle links it through BUILD.bazel.
-#[cfg(feature = "cargo")]
-use rattle_crypto_link as _;

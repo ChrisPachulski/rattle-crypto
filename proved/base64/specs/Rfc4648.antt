@@ -1,0 +1,204 @@
+-- RFC 4648 ("The Base16, Base32, and Base64 Data Encodings", October 2006), §4 and §5: both
+-- alphabets, with or without padding, and decoding with the errors of the base64 crate 0.23.1.
+--
+-- The alphabets, `quad`, `one`, `two` and `Bytes` are taken from github.com/mikekelly/rattle-jose at
+-- commit 79e35df, b64/specs/Rfc4648.antt (MIT License, Copyright (c) 2026 Mike Kelly, see NOTICE).
+--
+-- Bytes and characters are numbers (octets, ASCII codes). The encoder reads its input three bytes
+-- at a time (§4: "24-bit groups"), the decoder its input four characters at a time.
+-- `is_encoding` says without reference to any decoder which texts stand for x;
+-- lemmas/Exact.antt proves that `decode` gives `Ok x` exactly for those.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, replicate
+from Rattle.crypto_base64.types use
+    DecodeError, Indifferent, InvalidByte, InvalidLastSymbol, InvalidLength, InvalidPadding, Padding,
+    RequireCanonical, RequireNone
+
+-- ---- The alphabets (Table 1 and Table 2)
+
+-- The character of a 6-bit value v < 64: `A`-`Z` (65-90) for 0-25, `a`-`z` (97-122) for 26-51,
+-- `0`-`9` (48-57) for 52-61, then 62 and 63: `-` (45) and `_` (95) in the URL alphabet
+-- (`url` true, Table 2), `+` (43) and `/` (47) in the standard one (Table 1).
+abbrev pub sym : Bool → ℕ → ℕ
+sym url v =
+    cond (ltb v 26) (v + 65)
+      (cond (ltb v 52) (v + 71)
+        (cond (ltb v 62) (v - 4)
+          (cond (eqb v 62) (cond url 45 43) (cond url 95 47))))
+
+-- The value of character c in the alphabet, or None if c is not in it. `=` (61), whitespace and
+-- every other character are in neither alphabet.
+abbrev pub val : Bool → ℕ → Option ℕ
+val url c =
+    cond (leb 65 c && leb c 90) (Some (c - 65))
+      (cond (leb 97 c && leb c 122) (Some (c - 71))
+        (cond (leb 48 c && leb c 57) (Some (c + 4))
+          (cond (eqb c (cond url 45 43)) (Some 62)
+            (cond (eqb c (cond url 95 47)) (Some 63) None))))
+
+-- The padding character `=` (§3.2).
+abbrev pub PAD : ℕ
+PAD = 61
+
+-- ---- Encoding (§4: each 24-bit group is four 6-bit values, first bits first)
+
+-- The four characters of a full group of bytes a b c.
+abbrev pub quad : Bool → ℕ → ℕ → ℕ → List ℕ
+quad url a b c =
+    [ sym url (a / 4), sym url (a % 4 * 16 + b / 16), sym url (b % 16 * 4 + c / 64), sym url (c % 64) ]
+
+-- A final group of one byte a: two characters, the unused 4 bits zero (§4 case (2)).
+abbrev pub one : Bool → ℕ → List ℕ
+one url a = [ sym url (a / 4), sym url (a % 4 * 16) ]
+
+-- A final group of two bytes a b: three characters, the unused 2 bits zero (§4 case (3)).
+abbrev pub two : Bool → ℕ → ℕ → List ℕ
+two url a b = [ sym url (a / 4), sym url (a % 4 * 16 + b / 16), sym url (b % 16 * 4) ]
+
+-- The encoding of x. With `pad`, a final group of one byte gets `==`, and one of two bytes `=`.
+abbrev pub encode : Bool → Bool → List ℕ → List ℕ
+encode url pad [] = []
+encode url pad (a ∷ []) = one url a ++ cond pad [ PAD, PAD ] []
+encode url pad (a ∷ (b ∷ [])) = two url a b ++ cond pad [ PAD ] []
+encode url pad (a ∷ (b ∷ (c ∷ rest))) = quad url a b c ++ encode url pad rest
+
+-- ---- Which texts encode x
+
+-- Every element of x is an octet.
+abbrev pub Bytes : List ℕ → Type 0
+Bytes x = (i : ℕ) (b : ℕ) → get_elem? x i ≡ Some b → b < 2 ^ 8
+
+-- Every character is ASCII.
+abbrev pub Ascii : List ℕ → Type 0
+Ascii [] = ⊤
+Ascii (c ∷ rest) = (c < 128) × Ascii rest
+
+-- How many `=` complete the encoding of x to a multiple of four characters (§3.2).
+abbrev pub pads : List ℕ → ℕ
+pads [] = 0
+pads (_ ∷ []) = 2
+pads (_ ∷ (_ ∷ [])) = 1
+pads (_ ∷ (_ ∷ (_ ∷ rest))) = pads rest
+
+-- Whether a mode accepts `there` padding characters where `whole` are the full padding.
+abbrev pub accepts : Padding → (there whole : ℕ) → Type 0
+accepts Indifferent there whole = there ≤ whole
+accepts RequireCanonical there whole = there ≡ whole
+accepts RequireNone there whole = there ≡ 0
+
+-- The text s is an encoding of the octets x that the mode accepts: x's symbols, then padding.
+abbrev pub is_encoding : Bool → Padding → (x s : List ℕ) → Type 0
+is_encoding url mode x s =
+    Bytes x × ((k : ℕ) × accepts mode k (pads x) × (s ≡ encode url false x ++ replicate k PAD))
+
+-- ---- Decoding, with the base64 crate's errors
+
+abbrev pub Answer : Type 0
+Answer = Result (List ℕ) DecodeError
+
+-- Goes on with the value of character c at offset n, which has to be in the alphabet.
+abbrev pub given : Option ℕ → (n c : ℕ) → (ℕ → Answer) → Answer
+given None n c _ = Err (InvalidByte n c)
+given (Some v) _ _ next = next v
+
+-- One piece and then another. The first error is the one reported.
+abbrev pub and_then : Answer → Answer → Answer
+and_then (Err e) _ = Err e
+and_then (Ok _) (Err e) = Err e
+and_then (Ok x) (Ok y) = Ok (x ++ y)
+
+-- A full group of four characters at offset n.
+abbrev pub group4 : Bool → (n c0 c1 c2 c3 : ℕ) → Answer
+group4 url n c0 c1 c2 c3 =
+    given (val url c0) n c0 λ v0.
+    given (val url c1) (n + 1) c1 λ v1.
+    given (val url c2) (n + 2) c2 λ v2.
+    given (val url c3) (n + 3) c3 λ v3.
+    Ok [ v0 * 4 + v1 / 16, v1 % 16 * 16 + v2 / 4, v2 % 4 * 64 + v3 ]
+
+-- Whether a mode accepts `there` padding characters after `count` symbols of a last group.
+abbrev pub padded : Padding → (count there : ℕ) → Bool
+padded Indifferent _ _ = true
+padded RequireCanonical count there = eqb (count + there) 4
+padded RequireNone _ there = eqb there 0
+
+-- The end of a text: two symbols c0 c1 at offset n, and `there` padding characters. The last
+-- symbol's low 4 bits are unused and have to be zero (§3.5).
+abbrev pub end2 : Padding → (n c1 v0 v1 there : ℕ) → Answer
+end2 mode n c1 v0 v1 there =
+    cond (padded mode 2 there)
+      (cond (eqb (v1 % 16) 0) (Ok [ v0 * 4 + v1 / 16 ]) (Err (InvalidLastSymbol (n + 1) c1 v1)))
+      (Err InvalidPadding)
+
+-- The same after three symbols, whose last has 2 unused bits.
+abbrev pub end3 : Padding → (n c2 v0 v1 v2 there : ℕ) → Answer
+end3 mode n c2 v0 v1 v2 there =
+    cond (padded mode 3 there)
+      (cond (eqb (v2 % 4) 0) (Ok [ v0 * 4 + v1 / 16, v1 % 16 * 16 + v2 / 4 ])
+        (Err (InvalidLastSymbol (n + 2) c2 v2)))
+      (Err InvalidPadding)
+
+-- The last one to four characters, at offset n. Only the third and the fourth may be `=`, and a
+-- symbol after `=` is reported as a misplaced `=`.
+abbrev pub last1 : Bool → (n c0 : ℕ) → Answer
+last1 url n c0 = given (val url c0) n c0 λ _. Err (InvalidLength (n + 1))
+
+abbrev pub last2 : Bool → Padding → (n c0 c1 : ℕ) → Answer
+last2 url mode n c0 c1 =
+    given (val url c0) n c0 λ v0.
+    given (val url c1) (n + 1) c1 λ v1.
+    end2 mode n c1 v0 v1 0
+
+abbrev pub last3 : Bool → Padding → (n c0 c1 c2 : ℕ) → Answer
+last3 url mode n c0 c1 c2 =
+    given (val url c0) n c0 λ v0.
+    given (val url c1) (n + 1) c1 λ v1.
+    cond (eqb c2 PAD) (end2 mode n c1 v0 v1 1)
+      (given (val url c2) (n + 2) c2 λ v2.
+       end3 mode n c2 v0 v1 v2 0)
+
+abbrev pub last4 : Bool → Padding → (n c0 c1 c2 c3 : ℕ) → Answer
+last4 url mode n c0 c1 c2 c3 =
+    given (val url c0) n c0 λ v0.
+    given (val url c1) (n + 1) c1 λ v1.
+    cond (eqb c2 PAD)
+      (cond (eqb c3 PAD) (end2 mode n c1 v0 v1 2) (Err (InvalidByte (n + 2) PAD)))
+      (given (val url c2) (n + 2) c2 λ v2.
+       cond (eqb c3 PAD) (end3 mode n c2 v0 v1 v2 1)
+         (given (val url c3) (n + 3) c3 λ v3.
+          Ok [ v0 * 4 + v1 / 16, v1 % 16 * 16 + v2 / 4, v2 % 4 * 64 + v3 ]))
+
+-- A group of four characters: the last one if nothing follows, and else a full one.
+abbrev pub group : Bool → Padding → (n c0 c1 c2 c3 : ℕ) → List ℕ → Answer → Answer
+group url mode n c0 c1 c2 c3 [] _ = last4 url mode n c0 c1 c2 c3
+group url mode n c0 c1 c2 c3 (_ ∷ _) after = and_then (group4 url n c0 c1 c2 c3) after
+
+-- The text s, which starts at offset n.
+abbrev pub decode_from : Bool → Padding → ℕ → List ℕ → Answer
+decode_from url mode n [] = Ok []
+decode_from url mode n (c0 ∷ []) = last1 url n c0
+decode_from url mode n (c0 ∷ (c1 ∷ [])) = last2 url mode n c0 c1
+decode_from url mode n (c0 ∷ (c1 ∷ (c2 ∷ []))) = last3 url mode n c0 c1 c2
+decode_from url mode n (c0 ∷ (c1 ∷ (c2 ∷ (c3 ∷ rest)))) =
+    group url mode n c0 c1 c2 c3 rest (decode_from url mode (n + 4) rest)
+
+-- A text whose length is one more than a multiple of four and that ends in neither a symbol nor
+-- `=`, such as a newline: that is reported before anything else.
+abbrev pub stray : Bool → (n : ℕ) → List ℕ → Option DecodeError
+stray url n [] = None
+stray url n (c ∷ []) = cond (eqb c PAD) None (elim (val url c) [ None ↦ Some (InvalidByte n c) | Some _ ↦ None ])
+stray url n (_ ∷ (_ ∷ [])) = None
+stray url n (_ ∷ (_ ∷ (_ ∷ []))) = None
+stray url n (_ ∷ (_ ∷ (_ ∷ (_ ∷ rest)))) = stray url (n + 4) rest
+
+abbrev pub unless : Option DecodeError → Answer → Answer
+unless None answer = answer
+unless (Some e) _ = Err e
+
+abbrev pub decode : Bool → Padding → List ℕ → Answer
+decode url mode s = unless (stray url 0 s) (decode_from url mode 0 s)

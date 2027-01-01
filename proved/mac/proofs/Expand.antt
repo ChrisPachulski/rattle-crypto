@@ -1,0 +1,107 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Expand ⦃this_target : ThisTarget⦄ where
+
+-- HKDF-Expand.
+
+from Rattle.crypto_mac.crate.needs use
+    hkdf_expand_from-copy_from_slice-allowed-goal, hkdf_expand_from-loop-i-preserved-goal,
+    hkdf_expand_from-returns-clause-filled-goal, output_block-returns-goal
+from Rattle.crypto_mac.crate.proofs.Blocks use block-written
+from Rattle.crypto_mac.specs use Keyed
+from Rattle.crypto_fips180.specs.Hkdf256 use output_block, output_blocks
+from Rattle.crypto_fips180.specs.Hmac256 use hmac
+from RattleLanguage.Target use address_space
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.List use drop, length, length-append, length-drop, length-take, length-take_of_le, take, take_of_length-le
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub output_block-returns {𝓁} : output_block-returns-goal {𝓁}
+output_block-returns known = λ prk h lb li.
+    let before = known.args.before.now in
+    let info = known.args.info.now in
+    let c = [ known.args.number ] in
+    let m = (before ++ info) ++ c in
+    let l : length m ≤ 2 ^ 61 - 65 = omega (length-append (before ++ info) c, length-append before info, lb, li) in
+    known.finalize.ensures.value prk m l
+        (known.update-3.ensures.value prk (before ++ info)
+          (known.update-2.ensures.value prk before (known.update.ensures.value prk [] h)))
+
+pub hkdf_expand_from-copy_from_slice-allowed {𝓁} : hkdf_expand_from-copy_from_slice-allowed-goal {𝓁}
+hkdf_expand_from-copy_from_slice-allowed known = λ differ.
+    let okm = known.loop-i.okm in
+    let T = known.output_block-last.result in
+    let s = known.start.result in
+    let e = known.if-len-lt32.end in
+    let el : known.len-len.result ≡ length okm = known.len-len.ensures.value ∙ sym known.loop-i.invariant.0 in
+    let lt : s < length okm = omega (known.loop-i-test.is, known.count.is, el, known.start.is) in
+    let bound : (s ≤ e) × (e ≤ length okm) × (e - s ≤ 32) =
+        elim known.if-len-lt32.branch [
+          inl way ↦ omega (way.end-is, way.if-len-lt32.is, el, lt)
+        | inr way ↦ omega (way.end-is, way.end.is, way.if-len-lt32.is, el, lt)
+        ] in
+    let l1 : length known.index-2.result.old ≡ e - s =
+        ap length known.index-2.ensures.value.0 ∙ length-drop s (take e okm)
+          ∙ ap (λ n. n - s) (length-take_of_le e okm bound.1) in
+    let l2 : length known.index-3.result.now ≡ e - s =
+        ap length known.index-3.ensures.value
+          ∙ length-take_of_le (e - s) T (omega (bound.2, known.output_block-last.range-length)) in
+    absurd (differ (l1 ∙ sym l2))
+
+pub hkdf_expand_from-loop-i-preserved {𝓁} : hkdf_expand_from-loop-i-preserved-goal {𝓁}
+hkdf_expand_from-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let okm = known.loop-i.okm in
+    let info = known.args.info.now in
+    let L = known.len-len.result in
+    let T = known.output_block-last.result in
+    let s = known.start.result in
+    let e = known.if-len-lt32.end in
+    let inv = known.loop-i.invariant in
+    let el : L ≡ length okm = known.len-len.ensures.value ∙ sym inv.0 in
+    let nx : (i + 1) % address_space known.target ≡ suc i =
+        rw known.wide_words.address_space (omega (known.loop-i-test.is, known.count.is, known.if-len.is)) in
+    ( known.borrow-index.length ∙ inv.0
+    , omega
+    , λ prk h li.
+        let I = inv.2 prk h li in
+        let B = output_blocks prk info i in
+        let lt : s < length okm = omega (known.loop-i-test.is, known.count.is, el, known.start.is) in
+        let lb : length known.index.result.now ≤ 32 =
+            omega (ap length known.index.ensures.value, length-take known.loop-i.have known.loop-i.last, inv.1) in
+        let o : T ≡ output_block prk info (suc i) =
+            known.output_block-last.ensures.value prk h lb li
+              ∙ ap₂ (λ p n. hmac prk (p ++ info ++ [ n ])) (known.index.ensures.value ∙ I.0) (omega) in
+        let lT = known.output_block-last.range-length in
+        let cases : ((e ≡ length okm) × (length okm < s + 32)) ⊎ ((e ≡ s + 32) × (s + 32 ≤ length okm)) =
+            elim known.if-len-lt32.branch [
+              inl way ↦ inl (way.end-is ∙ el, omega (way.if-len-lt32.is, el, lt))
+            | inr way ↦ inr (way.end-is ∙ way.end.is, omega (way.if-len-lt32.is, el, lt))
+            ] in
+        let ih : take s okm ≡ take (length okm) B = ap (λ n. take n okm) known.start.is ∙ I.1 ∙ ap (λ l. take l B) el in
+        let n32 : 32 * ((i + 1) % address_space known.target) ≡ s + 32 = omega (nx, known.start.is) in
+        ( take_of_length-le T {i = 32} (omega lT) ∙ o ∙ ap (output_block prk info) (sym nx)
+        , ap₂ take n32 (known.index-2.ensures.value.1
+              ∙ ap (λ p. (take s (take e okm) ++ p) ++ drop e okm) (known.copy_from_slice.ensures.value ∙ known.index-3.ensures.value))
+            ∙ block-written okm T B s e lt lT (I.2 ∙ sym known.start.is) cases ih
+            ∙ ap₂ (λ l t. take l (B ++ t)) (sym el) o
+            ∙ ap (λ n. take L (output_blocks prk info n)) (sym nx)
+        , ap (λ n. length (output_blocks prk info n)) nx
+            ∙ length-append B (output_block prk info (suc i))
+            ∙ omega (I.2, ap length o, lT, nx) ) )
+
+pub hkdf_expand_from-returns-clause-filled {𝓁} : hkdf_expand_from-returns-clause-filled-goal {𝓁}
+hkdf_expand_from-returns-clause-filled known = λ prk done h li.
+    let i = known.loop-i.i in
+    let okm = known.loop-i.okm in
+    let info = known.args.info.now in
+    let inv = known.loop-i.invariant in
+    let I = inv.2 prk h li in
+    let n = known.len-len.ensures.value in
+    let all : length okm ≤ 32 * i = omega (inv.0, n, known.count.is, known.loop-i-test.is) in
+    let last : i ≡ (length known.args.okm.old + 31) / 32 = omega (n, known.count.is, known.loop-i-test.is, known.loop-i.is-between) in
+    known.end-okm
+      ∙ sym (take_of_length-le okm {i = 32 * i} all)
+      ∙ I.1
+      ∙ ap₂ (λ l k. take l (output_blocks prk info k)) n last

@@ -1,0 +1,19 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# The proved cores under one name, as cargo's twin crate (//twin) has them.
+rattle_library(
+    name = "rattle_crypto_core",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//proved/aead:crypto_aead",
+        "//proved/base64:crypto_base64",
+        "//proved/blake2s:crypto_blake2s",
+        "//proved/ct:crypto_ct",
+        "//proved/gcm:crypto_gcm",
+        "//proved/ids:crypto_ids",
+        "//proved/mac:crypto_mac",
+        "//proved/rsa:crypto_rsa",
+        "//proved/sha256:crypto_sha256",
+        "@rattle//library/std",
+    ],
+)

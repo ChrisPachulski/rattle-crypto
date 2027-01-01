@@ -1,0 +1,159 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Words ⦃this_target : ThisTarget⦄ where
+
+-- src/block.rt computes specs/Words.antt, and 32 words of it at a time.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+use Rattle.crypto_base64.crate.needs as needs
+from Rattle.crypto_base64.specs.Words use ONES, big_endian, close_gaps, ends, of_be, of_le, spread, symbols_raw, values_raw, wrongs_raw
+from Rattle.crypto_base64.specs.Rfc4648 use encode
+from Rattle.crypto_base64.specs.Words use body, high_bytes, low_bytes
+from Rattle.crypto_base64.specs.Lemmas.Groups use chars, listed8
+from Rattle.crypto_base64.specs.Lemmas.Turns use chars-at, gaps-turn, high-turn, low-turn, part-length, part-of, words-turn
+from native.Bits use bit_or-eq-zero_iff
+from native.List use take_of_length-le
+
+pub block-load_le-returns {𝓁} : needs.block-load_le-returns-goal {𝓁}
+block-load_le-returns known =
+    let part = known.index-b.ensures.value ∙ part-of known.args.input.now known.args.at 8 in
+    let long = ap length part ∙ part-length known.args.input.now known.args.at 8 known.requires in
+    known.from_le_bytes.ensures.value.0
+      ∙ ap of_le (listed8 known.index-b.result.now _ _ _ _ _ _ _ _ long known.element-b.is known.element-b-2.is
+          known.element-b-3.is known.element-b-4.is known.element-b-5.is known.element-b-6.is known.element-b-7.is
+          known.element-b-8.is ∙ part)
+
+pub block-load_be-returns {𝓁} : needs.block-load_be-returns-goal {𝓁}
+block-load_be-returns known =
+    let part = known.index-b.ensures.value ∙ part-of known.args.input.now known.args.at 8 in
+    let long = ap length part ∙ part-length known.args.input.now known.args.at 8 known.requires in
+    known.from_be_bytes.ensures.value.0
+      ∙ ap of_be (listed8 known.index-b.result.now _ _ _ _ _ _ _ _ long known.element-b.is known.element-b-2.is
+          known.element-b-3.is known.element-b-4.is known.element-b-5.is known.element-b-6.is known.element-b-7.is
+          known.element-b-8.is ∙ part)
+
+pub block-spread-returns {𝓁} : needs.block-spread-returns-goal {𝓁}
+unfolding spread
+block-spread-returns known = cc (known.x.is, known.x-2.is, known.x-3.is)
+
+pub block-close_gaps-returns {𝓁} : needs.block-close_gaps-returns-goal {𝓁}
+unfolding close_gaps
+block-close_gaps-returns known = cc (known.x.is, known.x-2.is, known.x-3.is)
+
+pub block-symbols-returns {𝓁} : needs.block-symbols-returns-goal {𝓁}
+unfolding symbols_raw
+block-symbols-returns known =
+    cc (known.wrapping_add.ensures.value, known.reach.ensures.value, known.fill.ensures.value,
+        known.wrapping_add-2.ensures.value, known.reach-2.ensures.value, known.fill-2.ensures.value,
+        known.wrapping_add-3.ensures.value, known.reach-3.ensures.value, known.fill-3.ensures.value,
+        known.wrapping_sub.ensures.value, known.reach-4.ensures.value, known.fill-4.ensures.value,
+        known.wrapping_sub-2.ensures.value)
+
+pub block-values-returns {𝓁} : needs.block-values-returns-goal {𝓁}
+unfolding values_raw
+block-values-returns known =
+    cc (known.s.is, known.range-upper.ensures.value, known.range-lower.ensures.value, known.range-digit.ensures.value,
+        known.range-is_62.ensures.value, known.range-is_63.ensures.value, known.fill.ensures.value,
+        known.fill-2.ensures.value, known.fill-3.ensures.value, known.fill-4.ensures.value, known.fill-5.ensures.value,
+        known.step.is, known.wrapping_add.ensures.value)
+
+pub block-values-returns-clause-wrong {𝓁} : needs.block-values-returns-clause-wrong-goal {𝓁}
+unfolding wrongs_raw
+block-values-returns-clause-wrong known =
+    cc (known.s.is, known.range-upper.ensures.value, known.range-lower.ensures.value, known.range-digit.ensures.value,
+        known.range-is_62.ensures.value, known.range-is_63.ensures.value, known.wrong.is)
+
+pub block-encode_words-map-preserved {𝓁} : needs.block-encode_words-map-preserved-goal {𝓁}
+block-encode_words-map-preserved known =
+    let inv = known.map.invariant in
+    let k = known.map.k in
+    let l = known.args.input.now in
+    let few : known.args.count ≤ 32 = known.requires.0 in
+    let size : length l ≡ 6 * known.args.count + 2 = known.requires.1 in
+    let room : length known.map.words ≡ 32 = known.ranges-map.words-length in
+    let lt : k < known.args.count = known.map-test.is in
+    let e = known.ends_to-up_63.ensures.value in
+    let w = known.symbols-words.ensures.value
+          ∙ (λ i. symbols_raw (e.0 i) (e.1 i) (known.spread.ensures.value i))
+          ∙ ap (λ t. symbols_raw (cond known.args.url 49 3 * ONES) (cond known.args.url 13 15 * ONES) (spread t)) known.load_be.ensures.value in
+    ( omega (lt, known.k.is)
+    , words-turn known.args.url l known.map.words k known.k.result known.symbols-words.result (omega (lt, few, room))
+        (omega (lt, size)) known.ranges.input-items known.k.is
+        (ap (big_endian 8) w ∙ chars-at known.args.url l (6 * k) (omega (lt, size)) known.ranges.input-items) inv.1 )
+
+pub block-encode_words-store-preserved {𝓁} : needs.block-encode_words-store-preserved-goal {𝓁}
+block-encode_words-store-preserved known =
+    let inv = known.store.invariant in
+    let j = known.store.j in
+    let few : known.args.count ≤ 32 = known.requires.0 in
+    let lt : j < known.args.count = known.store-test.is in
+    let room : length known.store.text ≡ 256 = known.ranges-store.text-length in
+    ( omega (lt, known.j.is)
+    , high-turn known.map.words known.store.text known.index.result.new _ _ j known.j.result known.element-words.value (8 * j + 8)
+        known.element-words.is known.j.is refl (omega (lt, few, room))
+        (known.copy_from_slice.ensures.value ∙ known.to_be_bytes.ensures.value) known.index.ensures.value.1 inv.1 )
+
+pub block-encode_words-returns {𝓁} : needs.block-encode_words-returns-goal {𝓁}
+block-encode_words-returns known =
+    let inv = known.store.invariant in
+    let before = known.map.invariant in
+    let c = known.args.count in
+    let j-end : known.store.j ≡ c = omega (inv.0, known.store-test.is) in
+    let k-end : known.map.k ≡ c = omega (before.0, known.map-test.is) in
+    ap (λ m. take (8 * m) known.store.text) (sym j-end)
+      ∙ (inv.1
+      ∙ (ap (λ m. high_bytes (take m known.map.words)) (j-end ∙ sym k-end)
+      ∙ (before.1 ∙ ap (λ m. encode known.args.url false (take (6 * m) known.args.input.now)) k-end)))
+
+pub block-decode_words-map-preserved {𝓁} : needs.block-decode_words-map-preserved-goal {𝓁}
+block-decode_words-map-preserved known =
+    let inv = known.map.invariant in
+    let k = known.map.k in
+    let l = known.args.input.now in
+    let few : known.args.count ≤ 32 = known.requires.0 in
+    let size : length l ≡ 8 * known.args.count = known.requires.1 in
+    let room : length known.map.words ≡ 32 = known.ranges-map.words-length in
+    let lt : k < known.args.count = known.map-test.is in
+    let e = known.ends_from-ends.ensures.value in
+    let x = known.load_le.result in
+    ( omega (lt, known.k.is)
+    , λ z.
+        let both = (bit_or-eq-zero_iff known.map.wrong known.values-word.result.1).0 (sym known.wrong.is ∙ z) in
+        gaps-turn known.args.url l known.map.words k known.k.result known.close_gaps-words.result x (omega (lt, few, room))
+          (omega (lt, size)) known.ranges.input-items known.k.is known.load_le.ensures.value
+          (known.close_gaps-words.ensures.value ∙ ap close_gaps (known.values-word.ensures.value ∙ ap (λ t. values_raw t x) e))
+          (ap (λ t. wrongs_raw t x) (sym e) ∙ (sym known.values-word.ensures.wrong ∙ both.1))
+          (inv.1 both.0) )
+
+pub block-decode_words-store-preserved {𝓁} : needs.block-decode_words-store-preserved-goal {𝓁}
+block-decode_words-store-preserved known =
+    let inv = known.store.invariant in
+    let j = known.store.j in
+    let few : known.args.count ≤ 32 = known.requires.0 in
+    let lt : j < known.args.count = known.store-test.is in
+    let room : length known.store.bytes ≡ 194 = known.ranges-store.bytes-length in
+    ( omega (lt, known.j.is)
+    , low-turn known.map.words known.store.bytes known.index.result.new _ _ j known.j.result known.element-words.value (6 * j + 8)
+        known.element-words.is known.j.is refl (omega (lt, few, room))
+        (known.copy_from_slice.ensures.value ∙ known.to_le_bytes.ensures.value) known.index.ensures.value.1 inv.1 )
+
+pub block-decode_words-returns {𝓁} : needs.block-decode_words-returns-goal {𝓁}
+block-decode_words-returns known z =
+    let inv = known.store.invariant in
+    let before = known.map.invariant in
+    let c = known.args.count in
+    let size : length known.args.input.now ≡ 8 * c = known.requires.1 in
+    let j-end : known.store.j ≡ c = omega (inv.0, known.store-test.is) in
+    let k-end : known.map.k ≡ c = omega (before.0, known.map-test.is) in
+    ap (body known.args.url) (sym (take_of_length-le known.args.input.now {i = 8 * c} (omega size))
+        ∙ ap (λ m. take (8 * m) known.args.input.now) (sym k-end))
+      ∙ (before.1 z
+      ∙ ap Some (ap (λ m. low_bytes (take m known.map.words)) (k-end ∙ sym j-end)
+          ∙ (sym inv.1 ∙ ap (λ m. take (6 * m) known.store.bytes) j-end)))

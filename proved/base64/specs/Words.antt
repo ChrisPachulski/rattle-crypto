@@ -1,0 +1,157 @@
+-- What src/words.rt computes, on numbers. Each function takes a unit e and a modulus m: with
+-- e = 0x0101010101010101 and m = 2 ^ 64 it is the computation on a word of eight bytes, and
+-- with e = 1 and m = 2 ^ 8 the same computation on one byte. lemmas/Lanes.antt proves that the
+-- first does the second in each byte.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+pub from Rattle.core.specs.Numbers.Bits use of_big_endian as of_be, of_little_endian as of_le, big_endian, little_endian
+from Rattle.crypto_base64.types use block-Ends as Ends
+from Rattle.crypto_base64.specs.Rfc4648 use val
+
+abbrev pub ONES : ℕ
+ONES = 0x0101010101010101
+
+-- 128 where s is at least 128 - a and below 128 - b, and else 0, for s below 128 and b below a.
+abbrev pub range : (e m s a b : ℕ) → ℕ
+range e m s a b = bit_and (bit_xor ((s + a * e) % m) ((s + b * e) % m)) (128 * e)
+
+-- 128 where x is at least 128 - a, and else 0, for x below 128.
+abbrev pub reach : (e m x a : ℕ) → ℕ
+reach e m x a = bit_and ((x + a * e) % m) (128 * e)
+
+-- k where r is 128, and 0 where r is 0.
+abbrev pub fill : (e m r k : ℕ) → ℕ
+fill e m r k = bit_and ((r + m - r / 128) % m) (k * e)
+
+-- The characters of 6-bit values.
+unfoldable pub symbols : Bool → (e m x : ℕ) → ℕ
+symbols url e m x =
+    (((((x + 65 * e) % m + fill e m (reach e m x 102) 6) % m
+      + fill e m (reach e m x 65) (cond url 49 3)) % m
+      + m - fill e m (reach e m x 76) 75) % m
+      + m - fill e m (reach e m x 66) (cond url 13 15)) % m
+
+-- The 6-bit values of characters, where they are symbols.
+unfoldable pub values : Bool → (e m x : ℕ) → ℕ
+values url e m x =
+    let s = bit_and x (127 * e) in
+    bit_and ((s + bit_or (bit_or (bit_or (bit_or
+        (fill e m (range e m s 63 37) 63)
+        (fill e m (range e m s 31 5) 57))
+        (fill e m (range e m s 80 70) 4))
+        (fill e m (range e m s (cond url 83 85) (cond url 82 84)) (cond url 17 19)))
+        (fill e m (range e m s (cond url 33 81) (cond url 32 80)) (cond url 32 16))) % m) (63 * e)
+
+-- Not 0 where a character is no symbol.
+unfoldable pub wrongs : Bool → (e m x : ℕ) → ℕ
+wrongs url e m x =
+    let s = bit_and x (127 * e) in
+    bit_or (bit_and x (128 * e)) (bit_xor (bit_or (bit_or (bit_or (bit_or
+        (range e m s 63 37) (range e m s 31 5)) (range e m s 80 70))
+        (range e m s (cond url 83 85) (cond url 82 84)))
+        (range e m s (cond url 33 81) (cond url 32 80))) (128 * e))
+
+-- ---- The same with each parameter already in every byte, as the code has them
+
+abbrev pub range_raw : (s a b : ℕ) → ℕ
+range_raw s a b = bit_and (bit_xor ((s + a) % 2 ^ 64) ((s + b) % 2 ^ 64)) (128 * ONES)
+
+abbrev pub reach_raw : (x a : ℕ) → ℕ
+reach_raw x a = bit_and ((x + a) % 2 ^ 64) (128 * ONES)
+
+abbrev pub fill_raw : (r k : ℕ) → ℕ
+fill_raw r k = bit_and ((r + 2 ^ 64 - r / 2 ^ 7) % 2 ^ 64) k
+
+unfoldable pub symbols_raw : (up_63 down_62 x : ℕ) → ℕ
+symbols_raw up_63 down_62 x =
+    (((((x + 65 * ONES) % 2 ^ 64 + fill_raw (reach_raw x (102 * ONES)) (6 * ONES)) % 2 ^ 64
+      + fill_raw (reach_raw x (65 * ONES)) up_63) % 2 ^ 64
+      + 2 ^ 64 - fill_raw (reach_raw x (76 * ONES)) (75 * ONES)) % 2 ^ 64
+      + 2 ^ 64 - fill_raw (reach_raw x (66 * ONES)) down_62) % 2 ^ 64
+
+-- The last two symbols of each alphabet.
+abbrev pub ends : Bool → Ends
+ends url = record {
+  from_62 = cond url 83 85 * ONES;
+  past_62 = cond url 82 84 * ONES;
+  step_62 = cond url 17 19 * ONES;
+  from_63 = cond url 33 81 * ONES;
+  past_63 = cond url 32 80 * ONES;
+  step_63 = cond url 32 16 * ONES;
+}
+
+unfoldable pub values_raw : Ends → ℕ → ℕ
+values_raw e x =
+    let s = bit_and x (127 * ONES) in
+    bit_and ((s + bit_or (bit_or (bit_or (bit_or
+        (fill_raw (range_raw s (63 * ONES) (37 * ONES)) (63 * ONES))
+        (fill_raw (range_raw s (31 * ONES) (5 * ONES)) (57 * ONES)))
+        (fill_raw (range_raw s (80 * ONES) (70 * ONES)) (4 * ONES)))
+        (fill_raw (range_raw s e.from_62 e.past_62) e.step_62))
+        (fill_raw (range_raw s e.from_63 e.past_63) e.step_63)) % 2 ^ 64) (63 * ONES)
+
+unfoldable pub wrongs_raw : Ends → ℕ → ℕ
+wrongs_raw e x =
+    let s = bit_and x (127 * ONES) in
+    bit_or (bit_and x (128 * ONES)) (bit_xor (bit_or (bit_or (bit_or (bit_or
+        (range_raw s (63 * ONES) (37 * ONES)) (range_raw s (31 * ONES) (5 * ONES)))
+        (range_raw s (80 * ONES) (70 * ONES)))
+        (range_raw s e.from_62 e.past_62)) (range_raw s e.from_63 e.past_63)) (128 * ONES))
+
+-- ---- Six bytes and eight 6-bit values
+
+-- Six bytes, the first one highest and two more below them, as eight 6-bit values, each in a
+-- byte of its own and the first one in the highest.
+unfoldable pub spread : ℕ → ℕ
+spread word =
+    let x = word / 2 ^ 16 in
+    let x = bit_or (bit_and (x * 2 ^ 8 % 2 ^ 64) 0x00ffffff00000000) (bit_and x 0x0000000000ffffff) in
+    let x = bit_or (bit_and (x * 2 ^ 4 % 2 ^ 64) 0x0fff00000fff0000) (bit_and x 0x00000fff00000fff) in
+    bit_or (bit_and (x * 2 ^ 2 % 2 ^ 64) 0x3f003f003f003f00) (bit_and x 0x003f003f003f003f)
+
+-- Eight 6-bit values, the first one in the lowest byte, as six bytes, the first one lowest.
+unfoldable pub close_gaps : ℕ → ℕ
+close_gaps x =
+    let x = bit_or (bit_and x 0x003f003f003f003f * 2 ^ 6 % 2 ^ 64) (bit_and x 0x3f003f003f003f00 / 2 ^ 8) in
+    let x = bit_or (bit_and x 0x00000fff00000fff * 2 ^ 12 % 2 ^ 64) (bit_and x 0x0fff00000fff0000 / 2 ^ 16) in
+    let x = bit_or (bit_or (bit_and x 0x00ff000000ff0000 / 2 ^ 16) (bit_and x 0x0000ff000000ff00))
+        (bit_and x 0x000000ff000000ff * 2 ^ 16 % 2 ^ 64) in
+    bit_or (bit_and x 0x0000000000ffffff) (bit_and x 0x00ffffff00000000 / 2 ^ 8)
+
+-- ---- Full groups
+
+-- The three bytes of four 6-bit values.
+abbrev pub three : Option ℕ → Option ℕ → Option ℕ → Option ℕ → Option (List ℕ)
+three (Some v0) (Some v1) (Some v2) (Some v3) =
+    Some [ v0 * 4 + v1 / 16, v1 % 16 * 16 + v2 / 4, v2 % 4 * 64 + v3 ]
+three (Some _) (Some _) (Some _) None = None
+three (Some _) (Some _) None _ = None
+three (Some _) None _ _ = None
+three None _ _ _ = None
+
+abbrev pub join : Option (List ℕ) → Option (List ℕ) → Option (List ℕ)
+join None _ = None
+join (Some _) None = None
+join (Some x) (Some y) = Some (x ++ y)
+
+-- The bytes of full groups of four symbols, or None if anything else is there.
+abbrev pub body : Bool → List ℕ → Option (List ℕ)
+body url [] = Some []
+body url (_ ∷ []) = None
+body url (_ ∷ (_ ∷ [])) = None
+body url (_ ∷ (_ ∷ (_ ∷ []))) = None
+body url (c0 ∷ (c1 ∷ (c2 ∷ (c3 ∷ rest)))) =
+    join (three (val url c0) (val url c1) (val url c2) (val url c3)) (body url rest)
+
+-- The eight bytes of each word, highest first, and its six lowest, lowest first.
+abbrev pub high_bytes : List ℕ → List ℕ
+high_bytes [] = []
+high_bytes (w ∷ rest) = big_endian 8 w ++ high_bytes rest
+
+abbrev pub low_bytes : List ℕ → List ℕ
+low_bytes [] = []
+low_bytes (w ∷ rest) = little_endian 6 w ++ low_bytes rest
