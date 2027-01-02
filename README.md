@@ -12,7 +12,7 @@ SHA-256, HMAC, HKDF, BLAKE2s, AES-256-GCM, base64, RS256 verification and the te
 
 **It has had no security audit, how long it takes isn't proved, and keys aren't wiped from memory.**
 
-**AES-256-GCM is slow**, since it uses no AES instructions: on 64 KiB 10 to 12 times slower than the `aes-gcm` crate when Rattle builds
+**AES-256-GCM is slow**, since it uses no AES instructions: on 64 KiB about 10 times slower than the `aes-gcm` crate when Rattle builds
 it, and about 25 times when cargo does.
 
 | Module | Replaces, and was compared with |
@@ -110,20 +110,24 @@ Run with Rattle at commit `3237c1496`, Bazel 9.4.0 and rustc 1.96.1.
 
 ## Speed
 
-Microseconds, medians of 7 runs on a machine that wasn't quiet, so take them as rough. [bench/RESULTS.md](bench/RESULTS.md) has all of it, with four rivals in Rattle.
+Microseconds, medians of 11 rounds. The host wasn't quiet, and macOS held its processor at 78 percent of its speed, so take the times as
+rough; the comparisons are from within the rounds. [bench/RESULTS.md](bench/RESULTS.md) has all of it, with four rivals in Rattle.
 
 | | This library, Rattle | This library, cargo | The crates |
 |---|---|---|---|
-| SHA-256 of 1 MiB | 3,587 | 4,756 | 5,343 |
-| HMAC-SHA-256 of about 80 bytes | 1.1 | 1.5 | 1.7 |
-| AES-256-GCM, encrypt 64 KiB | 450 | 938 | 38 |
-| AES-256-GCM, encrypt 256 bytes | 2.6 | 4.6 | 0.4 |
-| base64, encode 1 MiB | 1,326 | 1,016 | 723 |
-| base64, decode 1 MiB | 622 | 890 | 737 |
-| RS256, verify with 2048 bits | 44 | 52 | 22 |
+| SHA-256 of 1 MiB | 3,290 | 4,244 | 4,552 |
+| HMAC-SHA-256 of about 80 bytes | 1.1 | 1.4 | 1.5 |
+| AES-256-GCM, encrypt 64 KiB | 332 | 785 | 33 |
+| AES-256-GCM, encrypt 256 bytes | 2.4 | 4.2 | 0.3 |
+| base64, encode 1 MiB | 1,163 | 910 | 651 |
+| base64, decode 1 MiB | 542 | 843 | 647 |
+| RS256, verify with 2048 bits | 39 | 46 | 21 |
 
-An earlier version called C with AES instructions and encrypted 64 KiB in 28 microseconds: 14 to 16 times faster than Rattle's build
-now, and about 33 times faster than cargo's. Rattle has no proofs for those instructions, so it is gone.
+Built by Rattle, it was faster than the crates in all 11 rounds on SHA-256, HMAC and decoding base64. Of this table, cargo's build led the
+crates in nearly all rounds only on HMAC, by 8 percent.
+
+An earlier version called C with AES instructions and encrypted 64 KiB in 24 microseconds: about 14 times faster than Rattle's build now,
+and about 34 times faster than cargo's. Rattle has no proofs for those instructions, so it is gone.
 
 ## Proof status
 
