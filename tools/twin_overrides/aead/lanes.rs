@@ -51,6 +51,17 @@ pub(crate) fn down(a: Row, by: u64) -> Row {
     [a[0] >> by, a[1] >> by, a[2] >> by, a[3] >> by]
 }
 
+/// The products of the lower halves of the words.
+#[inline(always)]
+pub(crate) fn multiply(a: Row, b: Row) -> Row {
+    [
+        (a[0] & 0xffff_ffff) * (b[0] & 0xffff_ffff),
+        (a[1] & 0xffff_ffff) * (b[1] & 0xffff_ffff),
+        (a[2] & 0xffff_ffff) * (b[2] & 0xffff_ffff),
+        (a[3] & 0xffff_ffff) * (b[3] & 0xffff_ffff),
+    ]
+}
+
 /// Each word turned right by 16 bits.
 #[inline(always)]
 pub(crate) fn turn16(a: Row) -> Row {

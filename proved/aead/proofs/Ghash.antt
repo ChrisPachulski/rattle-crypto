@@ -1,61 +1,145 @@
--- Changed for rattle-crypto, 2026-12-31: the package is named crypto_aead here.
+-- Changed for rattle-crypto, 2026-12-31: the package is named crypto_aead here. 2027-01-01: sixteen blocks to one reduction.
 
 -- `src/ghash.rt`: the integer products give the product without carries, and `reduce` that of the field.
 from RattleGenerated.Prelude use ThisTarget
 mod Ghash {𝓁} ⦃this_target : ThisTarget⦄ where
 pub mod Carryless
 pub mod Digits
+pub mod Field
 pub mod Halves
 pub mod Parts
 pub mod Places
 pub mod Reduction
-from Prim.Native.Nat use bit_and, bit_xor, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+pub mod Sums
+from Prim.Native.Nat use bit_and, bit_xor, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
 from Rattle.crypto_aead.crate.invariants.Ghash {𝓁} use crossed, gathered
 use Rattle.crypto_aead.crate.needs {𝓁} as needs
+from Rattle.core.specs.Sequences.Slice.Nested use flattened
+from Rattle.core.specs.Traits.Iterator use Lifted, YieldsFirstRef
+from Rattle.crypto_aead.crate.proofs.Authenticators use absorbed-all
+from Rattle.crypto_aead.crate.proofs.Blocks use blocks-padded
+from Rattle.crypto_aead.crate.proofs.Bytes use EachLong, rows-long
 from Rattle.crypto_aead.crate.proofs.Ghash.Carryless use last_apart
 from Rattle.crypto_aead.crate.proofs.Ghash.Halves use karatsuba
 from Rattle.crypto_aead.crate.proofs.Ghash.Places {𝓁} use whole
-from Rattle.crypto_aead.crate.proofs.Ghash.Reduction use by_halves, folded, mixed, reduced, reduced-product
+from Rattle.crypto_aead.crate.proofs.Ghash.Reduction use by_halves, reduced-product
 from Rattle.crypto_aead.crate.proofs.Lists use read
 from Rattle.crypto_aead.crate.proofs.Polynomials use at_choice, product_congr
+from Rattle.crypto_aead.specs.Bytes use blocks_of, padded
 from Rattle.crypto_aead.specs.Gcm use after_block, times
 from Rattle.crypto_aead.specs.Internal.Authenticators use absorbed
-from Rattle.crypto_aead.specs.Internal.Products use carryless, cut
+from Rattle.crypto_aead.specs.Internal.Products use carryless, cut, folded, mixed, reduced
 from Rattle.core.specs.Lemmas.Auto use auto
 from RattleLanguage.Target use address_space
 from native.Bits use
     bit_and-two-pow, bit_and-two-pow-sub-one, test_bit, test_bit-mod-two-pow, two-pow-lt-two-pow
+from native.List use length, length-take_of_le, take
 from native.Nat use mul_comm, zero-mul
 from std.Bool use cond
+from std.List use List, [], foldl, foldl-append, ◌∷◌
 from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub ghash-reduce-returns : needs.ghash-reduce-returns-goal
 unfolding mixed folded
-ghash-reduce-returns known x y below is =
+ghash-reduce-returns known =
     rw (known.shr-4.ensures.value.1, known.shr-3.ensures.value.1, known.shr-2.ensures.value.1, known.folded.is,
         known.shl-4.ensures.value.1, known.shl-3.ensures.value.1, known.shl-2.ensures.value.1,
         known.shl-low.ensures.value.1, known.high.is, known.shr.ensures.value.1, known.shl.ensures.value.1)
-      (by_halves known.args.high known.args.low known.ranges.low ∙ ap reduced is ∙ reduced-product x y below)
+      (by_halves known.args.high known.args.low known.ranges.low)
+
+pub ghash-impl-Ghash-multiplied-returns : needs.ghash-impl-Ghash-multiplied-returns-goal
+ghash-impl-Ghash-multiplied-returns known =
+    let self = known.fields_of-self in
+    let factor = known.args.factor in
+    let (low_fits, high_fits) = known.invariant_of-self.halves in
+    let key = self.low + 2 ^ 64 * self.high in
+    let is : bit_xor known.times-high.result known.shr-3.result * 2 ^ 128
+              + bit_xor known.times-low.result known.shl.result
+            ≡ carryless 128 factor key =
+          rw (known.shr-3.ensures.value.1, known.shl.ensures.value.1, known.middle.is, known.times.ensures.value,
+              known.times-high.ensures.value, known.times-low.ensures.value, known.shr-2.ensures.value.1,
+              known.shr.ensures.value.1, known.invariant_of-self.summed)
+            (karatsuba factor self.low self.high low_fits
+              (subst (λ it. it < 2 ^ 128) known.times-low.ensures.value known.times-low.range)) in
+    known.reduce.ensures.value
+    ∙ ap reduced is
+    ∙ reduced-product factor key (omega only (low_fits, high_fits))
+    ∙ ap (λ running. times factor running.key) (sym self.is)
 
 pub ghash-impl-Authenticator-for-Ghash-absorb-returns : needs.ghash-impl-Authenticator-for-Ghash-absorb-returns-goal
 ghash-impl-Authenticator-for-Ghash-absorb-returns known =
     let self = known.fields_of-self in
-    let (low_fits, high_fits) = known.invariant_of-self.halves in
     let key = self.low + 2 ^ 64 * self.high in
-    let block = known.from_be_bytes.ensures.value.0 in
-    let is : bit_xor known.times-high.result known.shr-3.result * 2 ^ 128
-              + bit_xor known.times-low.result known.shl.result
-            ≡ carryless 128 known.factor.result key =
-          rw (known.shr-3.ensures.value.1, known.shl.ensures.value.1, known.middle.is, known.times.ensures.value,
-              known.times-high.ensures.value, known.times-low.ensures.value, known.shr-2.ensures.value.1,
-              known.shr.ensures.value.1, known.invariant_of-self.summed)
-            (karatsuba known.factor.result self.low self.high low_fits
-              (subst (λ it. it < 2 ^ 128) known.times-low.ensures.value known.times-low.range)) in
     known.end-self
     ∙ ap (λ value. record { key = key; value = value })
-        (known.reduce-digest.ensures.value known.factor.result key (omega only (low_fits, high_fits)) is
-          ∙ ap (λ x. times x key) (known.factor.is ∙ ap (bit_xor self.digest) block))
+        (known.multiplied-digest.ensures.value
+          ∙ ap (λ running. times (bit_xor self.digest known.from_be_bytes.result) running.key) self.is
+          ∙ ap (λ number. times (bit_xor self.digest number) key) known.from_be_bytes.ensures.value.0)
     ∙ ap (λ old. absorbed after_block old known.args.block.now) (sym self.is)
+
+-- Sixteen blocks at a time, and then the others one by one, take the hash as far as one by one from the start.
+in_groups : {State Block : Type 0} (after : State → Block → State) (groups : List (List Block)) (state : State)
+    → foldl after state (flattened groups) ≡ foldl (foldl after) state groups
+in_groups _ [] _ = refl
+in_groups after (group ∷ groups) state =
+    foldl-append after state group (flattened groups) ∙ in_groups after groups (foldl after state group)
+
+group_by_group : {Key : Type 0} (step : Key → ℕ → List ℕ → ℕ) (key : Key) (value : ℕ) (groups : List (List (List ℕ)))
+    → foldl (foldl (absorbed step)) (record { key = key; value = value }) groups
+      ≡ record { key = key; value = foldl (foldl (step key)) value groups }
+group_by_group _ _ _ [] = refl
+group_by_group step key value (group ∷ groups) =
+    ap (λ running. foldl (foldl (absorbed step)) running groups)
+      (absorbed-all step (record { key = key; value = value }) group)
+    ∙ group_by_group step key (foldl (step key) value group) groups
+
+pub ghash-impl-Ghash-absorb_groups-returns : needs.ghash-impl-Ghash-absorb_groups-returns-goal
+ghash-impl-Ghash-absorb_groups-returns known =
+    let self = known.fields_of-self in
+    let key = self.low + 2 ^ 64 * self.high in
+    let groups = known.args.groups.now in
+    let in_order : ℕ → ℕ → ℕ = λ key digest. foldl (foldl (after_block key)) digest groups in
+    let none = subst (λ it. Lifted {𝓁} YieldsFirstRef known.loop-group.group-iterator it known.borrow-next.new)
+          known.in-None.is known.next.ensures.value in
+    let done : known.loop-group.self-digest ≡ in_order known.args.powers.now self.digest =
+          ap (foldl (foldl (after_block known.args.powers.now)) known.loop-group.self-digest) (sym none.lower.0)
+          ∙ known.loop-group.invariant
+          ∙ ap (foldl (foldl (after_block known.args.powers.now)) known.args.self.old.value) known.into_iter.ensures.value
+          ∙ ap (λ running. in_order known.args.powers.now running.value) self.is in
+    let same : known.args.powers.now ≡ key = sym known.requires ∙ ap (λ running. running.key) self.is in
+    known.end-self
+    ∙ ap (λ value. record { key = key; value = value }) (done ∙ ap (λ key. in_order key self.digest) same)
+    ∙ sym (group_by_group after_block key self.digest groups)
+    ∙ ap (λ old. foldl (foldl (absorbed after_block)) old groups) (sym self.is)
+
+pub ghash-impl-Ghash-absorb_shared-returns : needs.ghash-impl-Ghash-absorb_shared-returns-goal
+ghash-impl-Ghash-absorb_shared-returns known =
+    let after = absorbed after_block in
+    let old = known.args.self.old in
+    let text = known.args.data.now in
+    let blocks = known.as_chunks-blocks.result.0.now in
+    let rest = known.as_chunks-blocks.result.1.now in
+    let groups = known.as_chunks-groups.result.0.now in
+    let left = known.as_chunks-groups.result.1.now in
+    let cut = known.as_chunks-blocks.ensures in
+    let count = length text / 16 in
+    let longs : EachLong 16 blocks =
+          subst (EachLong 16) (sym cut.chunks)
+            (rows-long 16 count (take (count * 16) text)
+              (omega only (length-take_of_le (count * 16) text (omega only)))) in
+    let none = subst (λ it. Lifted {𝓁} YieldsFirstRef known.loop-block.block-iterator it known.borrow-next.new)
+          known.in-None.is known.next.ensures.value in
+    let done : known.loop-block.self ≡ foldl after old blocks =
+          ap (foldl after known.loop-block.self) (sym none.lower.0)
+          ∙ known.loop-block.invariant
+          ∙ ap₂ (foldl after) (known.absorb_groups.ensures.value ∙ sym (in_groups after groups old))
+              known.into_iter.ensures.value
+          ∙ sym (foldl-append after old (flattened groups) left)
+          ∙ ap (foldl after old) known.as_chunks-groups.ensures.parts in
+    known.absorb_padded.ensures.value
+    ∙ ap (λ it. foldl after it (blocks_of (padded rest))) done
+    ∙ sym (foldl-append after old blocks (blocks_of (padded rest)))
+    ∙ ap (foldl after old) (sym (blocks-padded blocks rest text longs cut.parts))
 
 pub ghash-impl-Factor-times-loop-place-init : needs.ghash-impl-Factor-times-loop-place-init-goal
 unfolding gathered

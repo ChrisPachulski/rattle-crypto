@@ -1,0 +1,140 @@
+//! AES-256-GCM as `//proved/gcm` has it, with the processor's instructions for AES where it has them.
+//!
+//! The code that uses them is C, in `../c/gcm.c`, and its contracts below are **assumed**: they are as good as
+//! that code, its compiler and the link. Everything else here is proved from them. Where the C can't do the work,
+//! the proved code does it.
+
+#![targets("x86_64-linux")]
+
+use std::marker::Model;
+
+ghost { from Rattle.core.specs.Traits.Clone use Equal, always };
+ghost { from Rattle.crypto_aead.specs.Algorithms use aes_gcm, seal };
+
+unsafe extern "C" {
+    /// Whether this processor has the instructions. Nothing is assumed of the answer.
+    #[total]
+    safe fn rattle_gcm_available() -> bool;
+
+    /// Encrypts `text` in place and writes its tag, or gives `false` and leaves `text` alone.
+    #[total]
+    safe fn rattle_gcm_seal(key: &[u8; 32], iv: &[u8; 12], aad: &[u8], text: &mut [u8], tag: &mut [u8; 16]) -> bool
+        ensures sealed {
+            result ≡ true
+                → (length aad.now ≤ 2 ^ 61 - 1)
+                    × (seal aes_gcm key.now iv.now aad.now text.old ≡ Ok (text.new ++ tag.new))
+        }
+        ensures declined { result ≡ false → text.new ≡ text.old };
+
+    /// 1: `tag` is right, and `text` is decrypted in place. 0: it is wrong. Anything else: it can't say.
+    #[total]
+    safe fn rattle_gcm_open(key: &[u8; 32], iv: &[u8; 12], aad: &[u8], text: &mut [u8], tag: &[u8; 16]) -> u32
+        ensures opened {
+            result ≡ 1
+                → (length aad.now ≤ 2 ^ 61 - 1)
+                    × (seal aes_gcm key.now iv.now aad.now text.new ≡ Ok (text.old ++ tag.now))
+        }
+        ensures refused {
+            result ≡ 0
+                → (plain : List ℕ) → seal aes_gcm key.now iv.now aad.now plain ≢ Ok (text.old ++ tag.now)
+        }
+        ensures alone { result ≢ 1 → text.new ≡ text.old };
+}
+
+/// An AES-256-GCM key. Clauses see the key. The C expands it in each call, so that no contract has to say
+/// what an expanded key is.
+#[derive(Drop)]
+pub enum Aes256Gcm {
+    Instructions([u8; 32]),
+    Proved(crypto_gcm::Aes256Gcm),
+}
+
+impl Model for Aes256Gcm {
+    ghost Value = { List ℕ };
+    ghost Instructions = { λ key. key };
+    ghost Proved = { λ key. key };
+}
+
+impl Clone for Aes256Gcm {
+    ghost is_clone = { Equal };
+    ghost exact = { always };
+
+    fn clone(&self) -> Self {
+        match self {
+            Aes256Gcm::Instructions(key) => Aes256Gcm::Instructions(*key),
+            Aes256Gcm::Proved(key) => Aes256Gcm::Proved(key.clone()),
+        }
+    }
+}
+
+impl Aes256Gcm {
+    /// Takes `key`.
+    pub fn new(key: &[u8; 32]) -> Aes256Gcm
+        ensures { result ≡ key.now }
+    {
+        if rattle_gcm_available() { Aes256Gcm::Instructions(*key) } else { Aes256Gcm::portable(key) }
+    }
+
+    /// As `new`, for the proved code, whatever the processor has.
+    pub fn portable(key: &[u8; 32]) -> Aes256Gcm
+        ensures { result ≡ key.now }
+    {
+        Aes256Gcm::Proved(crypto_gcm::Aes256Gcm::new(key))
+    }
+
+    /// Encrypts `text` in place and gives the tag, or gives `None` and leaves `text` alone if it
+    /// is longer than 2^36 - 32 bytes or `aad` than 2^61 - 1. Never use an `iv` twice with a key.
+    pub fn seal_in_place(&self, iv: &[u8; 12], aad: &[u8], text: &mut [u8]) -> Option<[u8; 16]>
+        ensures sealed {
+            (t : List ℕ) → result ≡ Some t
+                → (length aad.now ≤ 2 ^ 61 - 1) × (seal aes_gcm self.now iv.now aad.now text.old ≡ Ok (text.new ++ t))
+        }
+        ensures beyond {
+            result ≡ None → ((2 ^ 36 - 32 < length text.old) ⊎ (2 ^ 61 - 1 < length aad.now)) × (text.new ≡ text.old)
+        }
+    {
+        match self {
+            Aes256Gcm::Instructions(key) => {
+                let mut tag = [0u8; 16];
+                if rattle_gcm_seal(key, iv, aad, text, &mut tag) {
+                    return Some(tag);
+                }
+                crypto_gcm::Aes256Gcm::new(key).seal_in_place(iv, aad, text)
+            }
+            Aes256Gcm::Proved(key) => key.seal_in_place(iv, aad, text),
+        }
+    }
+
+    /// Decrypts `text` in place and gives `true` if `tag` is the one for this key, `iv`, `aad` and
+    /// `text`. Else gives `false` and leaves `text` alone. Nothing is decrypted before the check.
+    pub fn open_in_place(&self, iv: &[u8; 12], aad: &[u8], text: &mut [u8], tag: &[u8]) -> bool
+        ensures opened {
+            result ≡ true
+                → (length tag.now ≡ 16) × (length aad.now ≤ 2 ^ 61 - 1)
+                    × (seal aes_gcm self.now iv.now aad.now text.new ≡ Ok (text.old ++ tag.now))
+        }
+        ensures refused {
+            result ≡ false
+                → (text.new ≡ text.old)
+                    × (length tag.now ≡ 16 → length aad.now ≤ 2 ^ 61 - 1 → (plain : List ℕ)
+                        → seal aes_gcm self.now iv.now aad.now plain ≢ Ok (text.old ++ tag.now))
+        }
+    {
+        match self {
+            Aes256Gcm::Instructions(key) => {
+                let Some(whole) = tag.as_array::<16>() else {
+                    return false;
+                };
+                let answer = rattle_gcm_open(key, iv, aad, text, whole);
+                if answer == 1u32 {
+                    return true;
+                }
+                if answer == 0u32 {
+                    return false;
+                }
+                crypto_gcm::Aes256Gcm::new(key).open_in_place(iv, aad, text, tag)
+            }
+            Aes256Gcm::Proved(key) => key.open_in_place(iv, aad, text, tag),
+        }
+    }
+}

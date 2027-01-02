@@ -1,0 +1,218 @@
+-- Written for rattle-crypto, 2027-01-01.
+
+-- Sums of products. All that `src/powers.rt` does to one product it can do to a sum of them, since every step is
+-- additive: dropping the carries, Karatsuba's method in both sizes, and the reduction.
+mod Sums where
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.crypto_aead.crate.proofs.Ghash.Carryless use moved, shifted, twice-xor, xor-carryless
+from Rattle.crypto_aead.crate.proofs.Ghash.Field use power-lt
+from Rattle.crypto_aead.crate.proofs.Ghash.Halves use left_over
+from Rattle.crypto_aead.crate.proofs.Ghash.Reduction use at_zero, reduced-product, reduced-xor
+from Rattle.crypto_aead.crate.proofs.Polynomials use IsAdditive, exchanged, product-add, product-xor, product_congr
+from Rattle.crypto_aead.specs.Bytes use at
+from Rattle.crypto_aead.specs.Gcm use times
+from Rattle.crypto_aead.specs.Internal.Products use carryless, power, reduced, summed, weighted
+from Rattle.crypto_aead.specs.Polynomials use product
+from native.Bits use
+    bit_xor-lt-two-pow, bit_xor-mul-two-pow, bit_xor-zero, bit_xor_assoc, bit_xor_comm, digit_laws, eq_of_test_bit-eq,
+    mul-two-pow-bit_xor, test_bit, test_bit-div-two-pow, test_bit-mod-two-pow, two-pow-pos, zero-bit_xor
+from native.List use length
+from native.Nat use add-suc, add-zero, div-add-mod, mod-eq_of_lt, mod-lt, mul_assoc, mul_comm, pow-add
+from std.List use List, [], ◌∷◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub summed_congr : (count : ℕ) {f g : ℕ → ℕ} → ((k : ℕ) → k < count → f k ≡ g k) → summed count f ≡ summed count g
+summed_congr zero _ = refl
+summed_congr (suc count) same =
+    ap₂ bit_xor (summed_congr count λ k inside. same k (omega only inside)) (same count omega)
+
+pub summed-xor : (count : ℕ) (f g : ℕ → ℕ)
+    → summed count (λ k. bit_xor (f k) (g k)) ≡ bit_xor (summed count f) (summed count g)
+summed-xor zero _ _ = refl
+summed-xor (suc count) f g = ap (λ it. bit_xor it (bit_xor (f count) (g count))) (summed-xor count f g) ∙ exchanged _ _ _ _
+
+-- An additive function may be taken of each term or of the sum.
+pub through : {f : ℕ → ℕ} → IsAdditive f → (count : ℕ) (term : ℕ → ℕ)
+    → f (summed count term) ≡ summed count λ k. f (term k)
+through is zero _ = at_zero is
+through {f} is (suc count) term = is _ _ ∙ ap (λ it. bit_xor it (f (term count))) (through is count term)
+
+-- Rows first or lanes first.
+pub turned : (count more : ℕ) (term : ℕ → ℕ → ℕ)
+    → summed count (λ a. summed more λ b. term a b) ≡ summed more λ b. summed count λ a. term a b
+turned zero more term = sym (none more)
+  where
+    none : (more : ℕ) → summed more (λ _. 0) ≡ 0
+    none zero = refl
+    none (suc more) = bit_xor-zero _ ∙ none more
+turned (suc count) more term =
+    ap (λ it. bit_xor it (summed more (term count))) (turned count more term) ∙ sym (summed-xor more _ _)
+
+pub summed-add : (count more : ℕ) (term : ℕ → ℕ)
+    → summed (count + more) term ≡ bit_xor (summed count term) (summed more λ k. term (count + k))
+summed-add count zero term = ap (λ n. summed n term) (add-zero count) ∙ sym (bit_xor-zero _)
+summed-add count (suc more) term =
+    ap (λ n. summed n term) (add-suc count more)
+    ∙ ap (λ it. bit_xor it (term (count + more))) (summed-add count more term)
+    ∙ bit_xor_assoc _ _ _
+
+-- ## Karatsuba's method on sums
+
+-- One product of `2 * half` bits from those of its halves.
+abbrev pub combined : (half lower higher cross : ℕ) → ℕ
+combined half lower higher cross =
+    bit_xor (bit_xor lower (bit_xor (bit_xor cross lower) higher * 2 ^ half)) (higher * 2 ^ (half + half))
+
+rearranged : (half a b c a' b' c' : ℕ)
+    → combined half (bit_xor a a') (bit_xor b b') (bit_xor c c')
+      ≡ bit_xor (combined half a b c) (combined half a' b' c')
+rearranged half a b c a' b' c' = eq_of_test_bit-eq _ _ λ i. simp digit_laws grind_qf
+
+pub combined-summed : (half count : ℕ) (a b c : ℕ → ℕ)
+    → combined half (summed count a) (summed count b) (summed count c)
+      ≡ summed count λ k. combined half (a k) (b k) (c k)
+combined-summed half zero _ _ _ = eq_of_test_bit-eq _ _ λ i. simp digit_laws grind_qf
+combined-summed half (suc count) a b c =
+    rearranged half _ _ _ _ _ _
+    ∙ ap (λ it. bit_xor it (combined half (a count) (b count) (c count))) (combined-summed half count a b c)
+
+-- The product by the halves of both, whatever their size.
+by_halves : (half x low high : ℕ) → low < 2 ^ half
+    → combined half (carryless half (x % 2 ^ half) low) (carryless half (x / 2 ^ half) high)
+        (carryless half (bit_xor (x % 2 ^ half) (x / 2 ^ half)) (bit_xor low high))
+      ≡ carryless (half + half) x (high * 2 ^ half + low)
+by_halves half x low high below =
+    let double = λ (n : ℕ). 2 * n in
+    let y = high * 2 ^ half + low in
+    let under = x % 2 ^ half in
+    let over = x / 2 ^ half in
+    let spread : (n : ℕ)
+            → carryless half n y ≡ bit_xor (carryless half n low) (carryless half n high * 2 ^ half) =
+          λ n. ap (carryless half n) (sym (mul-two-pow-bit_xor half high low below) ∙ bit_xor_comm _ _)
+            ∙ product-xor twice-xor half (test_bit n) low (high * 2 ^ half)
+            ∙ ap (bit_xor (carryless half n low)) (moved half (test_bit n) high half) in
+    let middle : bit_xor (bit_xor (carryless half (bit_xor under over) (bit_xor low high)) (carryless half under low))
+              (carryless half over high)
+            ≡ bit_xor (carryless half under high) (carryless half over low) =
+          ap (λ it. bit_xor (bit_xor it (carryless half under low)) (carryless half over high))
+            (xor-carryless half under over (bit_xor low high)
+              ∙ ap₂ bit_xor (product-xor twice-xor half (test_bit under) low high)
+                  (product-xor twice-xor half (test_bit over) low high))
+          ∙ left_over _ _ _ _ in
+    ap (λ it. bit_xor (bit_xor (carryless half under low) (it * 2 ^ half)) (carryless half over high * 2 ^ (half + half)))
+      middle
+    ∙ in_order half _ _ _ _
+    ∙ sym
+        (product-add double half half (test_bit x) y
+          ∙ ap₂ bit_xor
+              (product_congr double half y (λ i inside. grind_qf only (inside, test_bit-mod-two-pow half x i))
+                ∙ spread under)
+              (ap (product double half λ i. test_bit x (half + i)) (shifted half y)
+                ∙ moved half (λ i. test_bit x (half + i)) y half
+                ∙ ap (λ it. it * 2 ^ half)
+                    (product_congr double half y (λ i _. sym (test_bit-div-two-pow half x i)) ∙ spread over)))
+  where
+    in_order : (half a b c d : ℕ)
+        → bit_xor (bit_xor a (bit_xor b c * 2 ^ half)) (d * 2 ^ (half + half))
+          ≡ bit_xor (bit_xor a (b * 2 ^ half)) (bit_xor c (d * 2 ^ half) * 2 ^ half)
+    in_order half a b c d =
+        ap₂ (λ one two. bit_xor (bit_xor a one) two) (bit_xor-mul-two-pow half b c)
+          (ap (λ it. d * it) (pow-add 2 half half) ∙ sym (mul_assoc d (2 ^ half) (2 ^ half)))
+        ∙ sorted a (b * 2 ^ half) (c * 2 ^ half) (d * 2 ^ half * 2 ^ half)
+        ∙ ap (bit_xor (bit_xor a (b * 2 ^ half))) (sym (bit_xor-mul-two-pow half c (d * 2 ^ half)))
+      where
+        sorted : (a b c d : ℕ) → bit_xor (bit_xor a (bit_xor b c)) d ≡ bit_xor (bit_xor a b) (bit_xor c d)
+        sorted a b c d = eq_of_test_bit-eq _ _ λ i. simp digit_laws grind_qf
+
+-- ## Sixteen products
+
+abbrev pub Grid : Type 0
+Grid = ℕ → ℕ → ℕ
+
+abbrev pub on_grid : (count : ℕ) (x y : Grid) → ℕ
+on_grid count x y = summed 4 λ row. summed 4 λ i. carryless count (x row i) (y row i)
+
+pub on_grid_congr : (count : ℕ) {x y x' y' : Grid}
+    → ((row i : ℕ) → row < 4 → i < 4 → x row i ≡ x' row i)
+    → ((row i : ℕ) → row < 4 → i < 4 → y row i ≡ y' row i)
+    → on_grid count x y ≡ on_grid count x' y'
+on_grid_congr count same same' =
+    summed_congr 4 λ row inside. summed_congr 4 λ i inside'.
+      ap₂ (carryless count) (same row i inside inside') (same' row i inside inside')
+
+pub of_halves : (half : ℕ) (x y : Grid)
+    → combined half (on_grid half (λ r i. x r i % 2 ^ half) (λ r i. y r i % 2 ^ half))
+        (on_grid half (λ r i. x r i / 2 ^ half) (λ r i. y r i / 2 ^ half))
+        (on_grid half (λ r i. bit_xor (x r i % 2 ^ half) (x r i / 2 ^ half))
+          (λ r i. bit_xor (y r i % 2 ^ half) (y r i / 2 ^ half)))
+      ≡ on_grid (half + half) x y
+of_halves half x y =
+    let under = λ (row i : ℕ). carryless half (x row i % 2 ^ half) (y row i % 2 ^ half) in
+    let over = λ (row i : ℕ). carryless half (x row i / 2 ^ half) (y row i / 2 ^ half) in
+    let cross = λ (row i : ℕ).
+          carryless half (bit_xor (x row i % 2 ^ half) (x row i / 2 ^ half))
+            (bit_xor (y row i % 2 ^ half) (y row i / 2 ^ half)) in
+    combined-summed half 4 (λ row. summed 4 (under row)) (λ row. summed 4 (over row)) (λ row. summed 4 (cross row))
+    ∙ summed_congr 4
+        {f = λ row. combined half (summed 4 (under row)) (summed 4 (over row)) (summed 4 (cross row))} λ row _.
+        combined-summed half 4 (under row) (over row) (cross row)
+        ∙ summed_congr 4 {f = λ i. combined half (under row i) (over row i) (cross row i)} λ i _.
+            by_halves half (x row i) (y row i % 2 ^ half) (y row i / 2 ^ half) (mod-lt (y row i) (two-pow-pos half))
+            ∙ ap (carryless (half + half) (x row i)) (div-add-mod' (y row i) (2 ^ half))
+  where
+    div-add-mod' : (n k : ℕ) → n / k * k + n % k ≡ n
+    div-add-mod' n k = ap (λ it. it + n % k) (mul_comm (n / k) k) ∙ div-add-mod n k
+
+-- The code spreads the middle of a product over both halves of the result.
+pub spread : (lower higher cross : ℕ) → lower < 2 ^ 128
+    → bit_xor higher (cross / 2 ^ 64) * 2 ^ 128 + bit_xor lower (cross * 2 ^ 64 % 2 ^ 128)
+      ≡ bit_xor (bit_xor lower (cross * 2 ^ 64)) (higher * 2 ^ 128)
+spread lower higher cross below =
+    sym (mul-two-pow-bit_xor 128 _ _
+        (bit_xor-lt-two-pow 128 lower _ below (mod-lt (cross * 2 ^ 64) (two-pow-pos 128))))
+    ∙ rw (← mod-eq_of_lt below) (eq_of_test_bit-eq _ _ λ i. simp digit_laws grind_qf)
+
+pub grid-summed : (rows : ℕ) (term : ℕ → ℕ)
+    → summed rows (λ row. summed 4 λ i. term (4 * row + i)) ≡ summed (rows * 4) term
+grid-summed zero _ = refl
+grid-summed (suc rows) term =
+    ap₂ bit_xor (grid-summed rows term) (summed_congr 4 λ i _. ap term {x = 4 * rows + i} {y = rows * 4 + i} (omega only))
+    ∙ sym (summed-add (rows * 4) 4 term)
+    ∙ ap (λ count. summed count term) {y = suc rows * 4} (omega only)
+
+-- ## The powers
+
+from_front : (count : ℕ) (term : ℕ → ℕ)
+    → summed (suc count) term ≡ bit_xor (term 0) (summed count λ k. term (suc k))
+from_front zero term = zero-bit_xor _ ∙ sym (bit_xor-zero _)
+from_front (suc count) term =
+    ap (λ it. bit_xor it (term (suc count))) (from_front count term) ∙ bit_xor_assoc _ _ _
+
+pub weighted-summed : (h : ℕ) (blocks : List ℕ)
+    → weighted h blocks ≡ summed (length blocks) λ k. times (at blocks k) (power h (length blocks - suc k))
+weighted-summed _ [] = refl
+weighted-summed h (block ∷ blocks) =
+    ap₂ bit_xor (ap (λ n. times block (power h n)) {y = suc (length blocks) - 1} (omega only))
+      (weighted-summed h blocks
+        ∙ summed_congr (length blocks) λ k _.
+            ap (λ n. times (at blocks k) (power h n)) {y = suc (length blocks) - suc (suc k)} (omega only))
+    ∙ sym (from_front (length blocks) _)
+
+-- The remainder of a sum of products is the sum of the products in the field.
+pub reduced-summed : (count : ℕ) (x y : ℕ → ℕ) → ((k : ℕ) → k < count → y k < 2 ^ 128)
+    → reduced (summed count λ k. carryless 128 (x k) (y k)) ≡ summed count λ k. times (x k) (y k)
+reduced-summed count x y below =
+    through {f = reduced} reduced-xor count (λ k. carryless 128 (x k) (y k))
+    ∙ summed_congr count λ k inside. reduced-product (x k) (y k) (below k inside)
+
+-- What `absorb` of `src/powers.rt` computes.
+pub sixteen_blocks : (h : ℕ) (blocks : List ℕ) → h < 2 ^ 128 → length blocks ≡ 16
+    → reduced (on_grid 128 (λ row i. at blocks (4 * row + i)) (λ row i. power h (15 - (4 * row + i))))
+      ≡ weighted h blocks
+sixteen_blocks h blocks below long =
+    ap reduced (grid-summed 4 λ k. carryless 128 (at blocks k) (power h (15 - k)))
+    ∙ reduced-summed 16 (at blocks) (λ k. power h (15 - k)) (λ k _. power-lt h (15 - k) below)
+    ∙ sym
+        (weighted-summed h blocks
+          ∙ ap (λ n. summed n λ k. times (at blocks k) (power h (n - suc k))) long
+          ∙ summed_congr 16 λ k _. ap (λ n. times (at blocks k) (power h n)) {x = 16 - suc k} {y = 15 - k} (omega only))

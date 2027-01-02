@@ -1,0 +1,15 @@
+-- Written for rattle-crypto, 2027-01-01.
+
+-- The powers of the hash subkey that are computed so far, from the last place on.
+from RattleGenerated.Prelude use ThisTarget
+mod Powers {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌
+from Rattle.crypto_aead.crate.given {𝓁} use powers-impl-Powers-new-given
+from Rattle.crypto_aead.specs.Bytes use at
+from Rattle.crypto_aead.specs.Internal.Products use power
+from std.Path use ◌≡◌
+
+abbrev pub powers-impl-Powers-new : powers-impl-Powers-new-given {0}
+powers-impl-Powers-new = record {
+  loop-index = λ now. (k : ℕ) → k < now.index → at now.numbers (15 - k) ≡ power now.subkey k;
+}

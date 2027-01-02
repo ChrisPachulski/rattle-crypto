@@ -1,0 +1,163 @@
+-- Written for rattle-crypto, 2027-01-01.
+
+-- The product of the field is associative, so several blocks can share one reduction: each is multiplied by its own
+-- power of the hash subkey, and the sum of the products is what one block after the other gives.
+mod Field where
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌*◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.crypto_aead.crate.proofs.Ghash.Reduction use at_zero, same, times_x-xor
+from Rattle.crypto_aead.crate.proofs.Polynomials use
+    IsAdditive, at_choice, doubled, product-add, product-xor, product_congr, xor-product
+from Rattle.crypto_aead.specs.Gcm use times, times_x
+from Rattle.crypto_aead.specs.Internal.Products use power, weighted
+from Rattle.crypto_aead.specs.Polynomials use product
+from native.Bits use
+    bit_xor-lt-two-pow, bit_xor-zero, bit_xor_assoc, test_bit, test_bit-bit_xor, test_bit-div-two-pow,
+    test_bit_of_lt-two-pow, zero-bit_xor
+from native.List use length
+from std.Bool use Bool, beq, cond, false, not, true, xor
+from std.List use List, [], foldl, ◌∷◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ## Both factors are additive
+
+pub times-xor : (x : ℕ) → IsAdditive (times x)
+times-xor x = product-xor times_x-xor 128 λ place. test_bit x (127 - place)
+
+pub xor-times : (a b y : ℕ) → times (bit_xor a b) y ≡ bit_xor (times a y) (times b y)
+unfolding xor
+xor-times a b y =
+    product_congr times_x 128 y
+      (λ i _. test_bit-bit_xor a b (127 - i) ∙ either (test_bit a (127 - i)) (test_bit b (127 - i)))
+    ∙ xor-product times_x 128 (λ i. test_bit a (127 - i)) (λ i. test_bit b (127 - i)) y
+  where
+    either : (one two : Bool) → not (beq one two) ≡ xor one two
+    either true true = refl
+    either true false = refl
+    either false true = refl
+    either false false = refl
+
+zero-times : (y : ℕ) → times 0 y ≡ 0
+zero-times y = at_zero {f = λ x. times x y} λ a b. xor-times a b y
+
+-- ## Bounds
+
+fewer : (y : ℕ) → y < 2 ^ 128 → times_x y < 2 ^ 128
+unfolding times_x
+fewer y below = chosen (test_bit y 0)
+  where
+    chosen : (it : Bool) → cond it (bit_xor (y / 2) (0xe1 * 2 ^ 120)) (y / 2) < 2 ^ 128
+    chosen true = bit_xor-lt-two-pow 128 (y / 2) (0xe1 * 2 ^ 120) (omega only below) omega
+    chosen false = omega only below
+
+product-lt : (count : ℕ) (has : ℕ → Bool) (y : ℕ) → y < 2 ^ 128 → product times_x count has y < 2 ^ 128
+unfolding product
+product-lt zero _ _ _ = omega
+product-lt (suc count) has y below =
+    bit_xor-lt-two-pow 128 _ _ (chosen (has 0)) (product-lt count (λ i. has (suc i)) (times_x y) (fewer y below))
+  where
+    chosen : (it : Bool) → cond it y 0 < 2 ^ 128
+    chosen true = below
+    chosen false = omega
+
+pub times-lt : (x y : ℕ) → y < 2 ^ 128 → times x y < 2 ^ 128
+times-lt x = product-lt 128 λ place. test_bit x (127 - place)
+
+-- ## A step of x may be taken in either factor
+
+in_second : (count : ℕ) (has : ℕ → Bool) (y : ℕ)
+    → product times_x count has (times_x y) ≡ times_x (product times_x count has y)
+unfolding product
+in_second zero _ _ = sym (at_zero times_x-xor)
+in_second (suc count) has y =
+    ap₂ bit_xor (sym (at_choice times_x (at_zero times_x-xor) (has 0) y))
+      (in_second count (λ i. has (suc i)) (times_x y))
+    ∙ sym (times_x-xor _ _)
+
+doubled-xor : (count : ℕ) → IsAdditive (doubled times_x count)
+doubled-xor zero _ _ = refl
+doubled-xor (suc count) a b = ap (doubled times_x count) (times_x-xor a b) ∙ doubled-xor count _ _
+
+-- x^128 is 1 + x + x^2 + x^7, which is what `times_x` adds.
+turned : (z : ℕ) → z < 2 ^ 128 → doubled times_x 128 z ≡ times (0xe1 * 2 ^ 120) z
+unfolding times_x product test_bit
+turned = same (doubled-xor 128) (times-xor (0xe1 * 2 ^ 120)) 128 refl
+
+split : (y : ℕ) → times_x y ≡ bit_xor (y / 2) (cond (test_bit y 0) (0xe1 * 2 ^ 120) 0)
+unfolding times_x
+split y = chosen (test_bit y 0)
+  where
+    chosen : (it : Bool)
+        → cond it (bit_xor (y / 2) (0xe1 * 2 ^ 120)) (y / 2) ≡ bit_xor (y / 2) (cond it (0xe1 * 2 ^ 120) 0)
+    chosen true = refl
+    chosen false = sym (bit_xor-zero (y / 2))
+
+-- Half of `y` has the coefficients of `y`, each one place later.
+later : (y z : ℕ) → y < 2 ^ 128
+    → times (y / 2) z ≡ product times_x 127 (λ i. test_bit y (127 - i)) (times_x z)
+unfolding product
+later y z below =
+    let none : test_bit (y / 2) 127 ≡ false =
+          test_bit-div-two-pow 1 y 127 ∙ test_bit_of_lt-two-pow 128 y 128 below omega in
+    ap₂ bit_xor (ap (λ it. cond it z 0) none)
+      (product_congr times_x 127 (times_x z) λ i inside.
+        test_bit-div-two-pow 1 y (127 - suc i) ∙ ap (test_bit y) {y = 127 - i} (omega only inside))
+    ∙ zero-bit_xor _
+
+one : (it : Bool) (w : ℕ) → product times_x 1 (λ _. it) w ≡ cond it w 0
+unfolding product
+one it w = bit_xor-zero (cond it w 0)
+
+in_first : (y z : ℕ) → y < 2 ^ 128 → z < 2 ^ 128 → times (times_x y) z ≡ times_x (times y z)
+unfolding times_x test_bit product
+in_first y z below below' =
+    let has : ℕ → Bool = λ i. test_bit y (127 - i) in
+    let last : times (cond (has 127) (0xe1 * 2 ^ 120) 0) z ≡ cond (has 127) (doubled times_x 128 z) 0 =
+          at_choice (λ x. times x z) (zero-times z) (has 127) (0xe1 * 2 ^ 120)
+          ∙ ap (λ it. cond (has 127) it 0) (sym (turned z below')) in
+    ap (λ x. times x z) (split y)
+    ∙ xor-times (y / 2) _ z
+    ∙ ap₂ bit_xor (later y z below) (last ∙ sym (one (has 127) (doubled times_x 128 z)))
+    ∙ sym (product-add times_x 127 1 has (times_x z))
+    ∙ in_second 128 has z
+
+-- ## Associativity
+
+through : (count : ℕ) (has : ℕ → Bool) (y z : ℕ) → y < 2 ^ 128 → z < 2 ^ 128
+    → times (product times_x count has y) z ≡ product times_x count has (times y z)
+unfolding product
+through zero _ _ z _ _ = zero-times z
+through (suc count) has y z below below' =
+    xor-times _ _ z
+    ∙ ap₂ bit_xor (at_choice (λ x. times x z) (zero-times z) (has 0) y)
+        (through count (λ i. has (suc i)) (times_x y) z (fewer y below) below'
+          ∙ ap (product times_x count λ i. has (suc i)) (in_first y z below below'))
+
+pub times_assoc : (x y z : ℕ) → y < 2 ^ 128 → z < 2 ^ 128 → times (times x y) z ≡ times x (times y z)
+times_assoc x = through 128 λ place. test_bit x (127 - place)
+
+-- ## Several blocks at once
+
+pub power-lt : (h n : ℕ) → h < 2 ^ 128 → power h n < 2 ^ 128
+power-lt h zero below = below
+power-lt h (suc n) below = times-lt (power h n) h below
+
+-- A power takes one more factor on either side.
+next_power : (h n : ℕ) → h < 2 ^ 128 → times h (power h n) ≡ power h (suc n)
+next_power h zero _ = refl
+next_power h (suc n) below =
+    sym (times_assoc h (power h n) h (power-lt h n below) below) ∙ ap (λ it. times it h) (next_power h n below)
+
+abbrev pub step : (h : ℕ) → ℕ → ℕ → ℕ
+step h value block = times (bit_xor value block) h
+
+pub at_once : (h value : ℕ) → h < 2 ^ 128 → (block : ℕ) (blocks : List ℕ)
+    → foldl (step h) value (block ∷ blocks) ≡ weighted h (bit_xor value block ∷ blocks)
+at_once h value below block [] = sym (bit_xor-zero _)
+at_once h value below block (next ∷ blocks) =
+    let n = length blocks in
+    let sum = bit_xor value block in
+    at_once h (times sum h) below next blocks
+    ∙ ap (λ it. bit_xor it (weighted h blocks)) (xor-times (times sum h) next (power h n))
+    ∙ bit_xor_assoc _ _ _
+    ∙ ap (λ it. bit_xor it (bit_xor (times next (power h n)) (weighted h blocks)))
+        (times_assoc sum h (power h n) below (power-lt h n below) ∙ ap (times sum) (next_power h n below))

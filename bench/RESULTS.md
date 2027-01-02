@@ -1,7 +1,8 @@
 # Results
 
-Measured on January 1, 2027, 7:32 to 7:36 PM PST, in an x86-64 Linux container with 20 processors. 11 rounds, each program once per
-round, in an order drawn anew for each round. Nanoseconds per operation: the median, and the minimum in brackets.
+Measured on January 1, 2027, 7:32 to 7:36 PM PST, at commit 7c9fe80 ([what changed since](#since-then-ghash-and-the-switch)), in an
+x86-64 Linux container with 20 processors. 11 rounds, each program once per round, in an order drawn anew for each round. Nanoseconds per
+operation: the median, and the minimum in brackets.
 
 **The host wasn't quiet.** Nothing else ran in the container, but outside it browsers without a window, a photo indexer and a file indexer
 did, and macOS held the processor at 86 percent of its speed (`CPU_Speed_Limit`) before the run and 84 after it. One round of new_cargo was
@@ -105,6 +106,43 @@ Built by cargo, in at least 10 of 11 rounds:
 
 On AES-256-GCM with 256 bytes it took 0.72 of the crate's time, but won only 9 of 11 rounds, which is too few for us to claim.
 
+## Since then: GHASH, and the switch
+
+The tables above are of commit 7c9fe80. Two things changed after it, and each was measured by itself, in rounds of random order in the same
+container. We have not measured everything again together: a game ran on the host when we tried, so we don't use
+those numbers.
+
+**The proved GHASH takes sixteen blocks to one reduction.** January 1, 2027, 7:37 PM PST, 11 rounds, processor at 84 percent, both built by
+Rattle with `o3`. Nanoseconds, medians; the last column is the time now over the time before, and the rounds in which it is faster.
+
+| AES-256-GCM | before | now | now / before (rounds of 11) |
+|---|---|---|---|
+| encrypt 64 KiB | 308,591 | 215,299 | 0.71 (11) |
+| encrypt 4 KiB | 19,839 | 14,024 | 0.71 (11) |
+| encrypt 1,000 bytes | 5,600 | 4,467 | 0.80 (11) |
+| encrypt 256 bytes | 1,936 | 1,595 | 0.82 (11) |
+| encrypt 64 bytes | 1,362 | 1,415 | 1.03 (3) |
+| a new key | 2,635 | 3,534 | 1.34 (0) |
+| a new key, and encrypt 256 bytes with it | 3,921 | 4,343 | 1.11 (1) |
+
+A new key costs more, since it computes sixteen powers of the hash key. For messages of 256 bytes that pays off from the third one on.
+
+Against aes-gcm, whose time wasn't taken in that run, 64 KiB now takes about 7 times as long instead of 10: that is calculated, as 0.71 times
+10.3. Cargo's copy of this code, which runs on processors without AES instructions, got 11 percent slower on 64 KiB (15 rounds, 13 of them
+slower), since stable Rust has no vectors for it.
+
+**With `--define=rattle_crypto_aes=instructions`**, Rattle's build uses the C of `native/gcm`, whose contract is trusted and not proved. January 1,
+2027, 6:27 PM PST, 11 rounds, processor at 80 percent:
+
+| ns per operation, median | crates | with the switch | ratio (rounds of 11) |
+|---|---|---|---|
+| encrypt 64 KiB | 32,668 | 23,398 | 0.73 (10) |
+| decrypt 64 KiB | 32,895 | 22,742 | 0.70 (11) |
+| encrypt 256 bytes | 302 | 292 | 0.97 (9) |
+| decrypt 256 bytes | 304 | 281 | 0.95 (9) |
+
+With 256 bytes we call it level with the crate: it expands the key in each call.
+
 ## Commands
 
 ```sh
@@ -193,4 +231,36 @@ rs256_verify_4096 new_cargo 186001.3 171125.4 172138.9 429511.1 158942.2 158735.
 rs256_verify_4096 new_rattle 149617.9 144606.7 142498.3 139226.8 146310.3 131892.9 133562.5 135857.0 137967.2 139665.3 134607.3
 rs256_verify_4096 old_cargo 168795.1 170155.8 167427.2 165349.6 161419.4 161378.7 159276.8 164476.6 163321.9 162333.0 162372.0
 rs256_verify_4096 rattlebell 239558.3 192811.1 196088.7 191237.1 191642.5 185173.4 189528.5 186701.8 192265.6 181641.5 181941.0
+```
+
+The GHASH step, AES-256-GCM built by Rattle:
+
+```
+seal_64kib before 305890.2 309678.6 307357.1 305383.1 308590.7 304876.4 309231.4 313971.4 311604.1 345041.6 305902.8
+seal_64kib now 223547.5 221185.4 237555.9 215298.6 207462.7 205201 221882.9 205649.3 210102 212718.1 217383.7
+seal_4096 before 19894.9 19960 20079.2 19219.7 19179.8 19733 19712.6 20876.2 19838.8 20655.9 19693
+seal_4096 now 14148.4 14885.7 13925.7 14024.2 13707.6 13581.7 15413.9 14152.7 13806.4 13916.9 14142.7
+seal_1000 before 5985.9 5743.7 5740.5 5500.2 5422.2 5436.2 5571.6 5726.2 5507.1 5742.9 5600.3
+seal_1000 now 4869.6 4670.5 4458.9 4533.3 4363.7 4417.2 4466.5 4460.6 4391.2 4475.7 4758.2
+seal_256 before 2083.5 1921.5 1885.7 1901.7 1959.4 1908 1952.4 1936.1 1925.3 2023.1 2148.8
+seal_256 now 1928.9 1648.6 1651.6 1568.9 1594.6 1525.2 1608.4 1739.6 1550.5 1516.6 1565.7
+seal_64 before 1324.1 1343.9 1413.9 1380.2 1493.1 1317.9 1370.5 1362.1 1355.1 1351.7 1424.1
+seal_64 now 1558.8 1473.7 1414.7 1368.7 1413.9 1380.5 1452.3 1379.7 1390.5 1422 1418.1
+new_key before 2591.9 2656.4 2629.7 2566.7 2608.1 2732.6 2641.4 2644.3 2642 2623.9 2635.2
+new_key now 3849.1 3514.1 3534.4 3494.8 3581.7 3542.7 3522.9 3474.1 3462.2 3912.5 3570.3
+new_key_256 before 4020.8 3838.6 3943.7 3831.2 3916.9 4516.7 3920.9 3924.6 3908.5 4082.5 3911.4
+new_key_256 now 4453.6 4314.3 4365.7 4311.9 4700.8 4342.8 4334.7 4958.5 4226.8 4270.2 4612
+```
+
+With the switch:
+
+```
+aes256gcm_seal_64kib crates 30546.4 33088.6 32825.5 32667.9 31092.4 31662.2 31178.5 31099.7 33515.9 32688.8 35180.4
+aes256gcm_seal_64kib new_native 25307.8 24644.3 22377.1 22702.2 23398.2 23186.8 33245.2 23886.8 22514.4 23462.7 22626.2
+aes256gcm_open_64kib crates 32767.0 33887.8 33681.9 30449.0 32145.8 30632.0 31524.5 33284.4 33123.2 32895.2 32954.0
+aes256gcm_open_64kib new_native 22289.1 23360.7 21196.1 22716.8 22741.7 22481.2 29711.9 23424.8 22521.3 23267.1 22989.7
+aes256gcm_seal_256b crates 300.9 301.6 322.7 289.3 293.5 299.2 301.1 305.3 324.7 301.7 313.6
+aes256gcm_seal_256b new_native 285.4 310.2 274.3 283.7 290.6 284.5 380.1 304.0 291.7 292.2 297.7
+aes256gcm_open_256b crates 287.6 304.3 303.5 295.4 295.7 292.4 331.1 310.1 340.4 308.4 313.7
+aes256gcm_open_256b new_native 267.9 337.2 292.8 267.2 281.3 267.2 379.4 298.5 277.3 293.0 268.7
 ```

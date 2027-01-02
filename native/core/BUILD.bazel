@@ -1,0 +1,20 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# As //proved/core, with //native/gcm in place of //proved/gcm.
+rattle_library(
+    name = "rattle_crypto_core",
+    cc_deps = [],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//proved/aead:crypto_aead",
+        "//proved/base64:crypto_base64",
+        "//proved/blake2s:crypto_blake2s",
+        "//proved/ct:crypto_ct",
+        "//native/gcm:crypto_gcm_native",
+        "//proved/ids:crypto_ids",
+        "//proved/mac:crypto_mac",
+        "//proved/rsa:crypto_rsa",
+        "//proved/sha256:crypto_sha256",
+        "@rattle//library/std",
+    ],
+)

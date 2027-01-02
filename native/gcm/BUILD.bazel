@@ -1,0 +1,25 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+# AES-256-GCM in C, with the processor's instructions. Each function names the ones that it needs, so no
+# option here does. It is optimized in every mode, since Bazel's default one leaves C as slow as it can be.
+cc_library(
+    name = "gcm",
+    srcs = ["c/gcm.c"],
+    copts = [
+        "-O2",
+        "-fvisibility=hidden",
+    ],
+)
+
+# The same interface and contracts as //proved/gcm. Those of the C are assumed.
+rattle_library(
+    name = "crypto_gcm_native",
+    cc_deps = [":gcm"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//proved/aead:crypto_aead",
+        "//proved/gcm:crypto_gcm",
+        "@rattle//library/std",
+    ],
+)

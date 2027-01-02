@@ -1,10 +1,13 @@
--- Changed for rattle-crypto, 2026-12-31: the package is named crypto_aead here.
+-- Changed for rattle-crypto, 2026-12-31: the package is named crypto_aead here. 2027-01-01: several blocks at once.
 
 -- The products of `src/ghash.rt`.
-from Prim.Native.Nat use bit_and, ℕ, ◌*◌
+from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.crypto_aead.specs.Bytes use at
+from Rattle.crypto_aead.specs.Gcm use times
 from Rattle.crypto_aead.specs.Polynomials use product
 from native.Bits use test_bit
-from std.List use List, [], ◌∷◌
+from native.List use get_or, length
+from std.List use List, [], map, ◌∷◌
 
 -- The product of two polynomials of `count` bits and any, without a modulus: bit `i` is the coefficient of x^i.
 abbrev pub carryless : (count x y : ℕ) → ℕ
@@ -15,3 +18,54 @@ abbrev pub cut : (word : ℕ) → List ℕ
 cut word =
     [ bit_and word 0x1111111111111111, bit_and word 0x2222222222222222, bit_and word 0x4444444444444444,
       bit_and word 0x8888888888888888 ]
+
+-- The hash subkey times itself `n` times, so `power h 0` is `h`.
+abbrev pub power : (h n : ℕ) → ℕ
+power h zero = h
+power h (suc n) = times (power h n) h
+
+-- The sum of the blocks, each times the power of the hash subkey for its place. The last one has `h` itself.
+abbrev pub weighted : (h : ℕ) (blocks : List ℕ) → ℕ
+weighted _ [] = 0
+weighted h (block ∷ blocks) = bit_xor (times block (power h (length blocks))) (weighted h blocks)
+
+-- The sum of the first `count` terms.
+abbrev pub summed : (count : ℕ) (term : ℕ → ℕ) → ℕ
+summed zero _ = 0
+summed (suc count) term = bit_xor (summed count term) (term count)
+
+-- `src/powers.rt` holds sixteen numbers as four rows of four lanes.
+abbrev pub cell : (rows : List (List ℕ)) (row lane : ℕ) → ℕ
+cell rows row lane = at (get_or rows row []) lane
+
+-- The four parts of the word at a cell, one from each of the four vectors of its row.
+abbrev pub part_of : (parts : List (List (List ℕ))) (row i : ℕ) → List ℕ
+part_of parts row i = map (λ vector. at vector i) (get_or parts row [])
+
+abbrev pub EachCell : (ℕ → ℕ → Type 0) → Type 0
+EachCell Holds = (row lane : ℕ) → row < 4 → lane < 4 → Holds row lane
+
+-- The sum of sixteen products without a modulus: each number of one side times the one at its place on the other.
+abbrev pub sixteen : (count : ℕ) (left right : List (List ℕ)) → ℕ
+sixteen count left right = summed 4 λ row. summed 4 λ lane. carryless count (cell left row lane) (cell right row lane)
+
+-- What a lane of four sums for the four places modulo 4 stands for, once its carries are dropped.
+abbrev pub kept : (sums : List (List ℕ)) (lane : ℕ) → ℕ
+kept sums lane =
+    bit_xor
+      (bit_xor
+        (bit_xor (bit_and (cell sums 0 lane) 0x1111111111111111) (bit_and (cell sums 1 lane) 0x2222222222222222))
+        (bit_and (cell sums 2 lane) 0x4444444444444444))
+      (bit_and (cell sums 3 lane) 0x8888888888888888)
+
+-- `reduce` of `src/ghash.rt` in numbers, for the halves of a product that has moved up by one place.
+unfoldable pub folded : ℕ → ℕ
+folded low =
+    bit_xor (bit_xor (bit_xor low (low * 2 ^ 127 % 2 ^ 128)) (low * 2 ^ 126 % 2 ^ 128)) (low * 2 ^ 121 % 2 ^ 128)
+
+unfoldable pub mixed : (high folded : ℕ) → ℕ
+mixed high it = bit_xor (bit_xor (bit_xor (bit_xor high it) (it / 2 ^ 1)) (it / 2 ^ 2)) (it / 2 ^ 7)
+
+-- The remainder of a product of two blocks, in the order of bits of GCM.
+unfoldable pub reduced : ℕ → ℕ
+reduced w = mixed (w / 2 ^ 127 % 2 ^ 128) (folded (w * 2 ^ 1 % 2 ^ 128))

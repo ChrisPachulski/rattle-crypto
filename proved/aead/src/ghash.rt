@@ -1,5 +1,5 @@
 #![dialect(Rust)]
-// Changed for rattle-crypto, 2026-12-31: the package is named crypto_aead here.
+// Changed for rattle-crypto, 2026-12-31: the package is named crypto_aead here. 2027-01-01: `multiplied`, and `absorb_shared` for sixteen blocks to one reduction.
 
 //! GHASH of NIST SP 800-38D, section 6.4: a polynomial in the hash subkey over GF(2^128).
 //!
@@ -8,9 +8,10 @@
 
 ghost { from Rattle.core.specs.Traits.Clone use Equal, always };
 ghost { from Rattle.crypto_aead.specs.Internal.Authenticators use Running, absorbed };
-ghost { from Rattle.crypto_aead.specs.Internal.Products use carryless, cut };
+ghost { from Rattle.crypto_aead.specs.Internal.Products use carryless, cut, reduced };
 
 use crate::construction::{Authenticator, BLOCK_LEN};
+use crate::powers::{Powers, SHARED_BLOCKS};
 use crate::words::multiply_wide;
 use std::marker::Model;
 
@@ -75,17 +76,51 @@ impl Ghash {
     {
         self.digest
     }
+
+    /// The product of `factor` and the hash subkey.
+    #[inline(always)]
+    pub(crate) fn multiplied(&self, factor: u128) -> u128
+        ensures { result ≡ specs.gcm.times factor self.now.key }
+    {
+        let low = self.low.times(factor as u64);
+        let high = self.high.times((factor >> 64) as u64);
+        let middle = self.middle.times(factor as u64 ^ (factor >> 64) as u64) ^ low ^ high;
+        reduce(high ^ middle >> 64, low ^ middle << 64)
+    }
+
+    /// Takes `data` and then zeros up to the end of its last block, as `absorb_padded` does, with sixteen blocks to one
+    /// reduction as long as there are so many.
+    pub(crate) fn absorb_shared(&mut self, powers: &Powers, data: &[u8])
+        requires { self.old.key ≡ powers.now }
+        ensures { self.new ≡ specs.foldl (absorbed specs.gcm.after_block) self.old (specs.blocks_of (specs.padded data.now)) }
+    {
+        let (blocks, rest) = data.as_chunks::<BLOCK_LEN>();
+        let (groups, left) = blocks.as_chunks::<SHARED_BLOCKS>();
+        self.absorb_groups(powers, groups);
+        for block in left {
+            self.absorb(block);
+        }
+        self.absorb_padded(rest);
+    }
+
+    /// Takes groups of sixteen blocks.
+    fn absorb_groups(&mut self, powers: &Powers, groups: &[[[u8; BLOCK_LEN]; SHARED_BLOCKS]])
+        requires { self.old.key ≡ powers.now }
+        ensures {
+            self.new ≡ specs.foldl (specs.foldl (absorbed specs.gcm.after_block)) self.old groups.now
+        }
+    {
+        for group in groups {
+            self.digest = powers.absorb(self.digest, group);
+        }
+    }
 }
 
 impl Authenticator for Ghash {
     ghost after = { absorbed specs.gcm.after_block };
 
     fn absorb(&mut self, block: &[u8; BLOCK_LEN]) {
-        let factor = self.digest ^ u128::from_be_bytes(*block);
-        let low = self.low.times(factor as u64);
-        let high = self.high.times((factor >> 64) as u64);
-        let middle = self.middle.times(factor as u64 ^ (factor >> 64) as u64) ^ low ^ high;
-        self.digest = reduce(high ^ middle >> 64, low ^ middle << 64);
+        self.digest = self.multiplied(self.digest ^ u128::from_be_bytes(*block));
     }
 }
 
@@ -156,10 +191,8 @@ impl Factor {
 /// holds the powers from x^128 up. Since x^128 is x^7 + x^2 + x + 1, `low` is added to `high` four times, at these
 /// four places, and a step to the next power is a shift to the right. The bits those shifts push out are again
 /// powers from x^128 up, so `folded` takes them into `low` before the shifts.
-fn reduce(high: u128, low: u128) -> u128
-    ensures {
-        (x y : ℕ) → y < 2 ^ 128 → high * 2 ^ 128 + low ≡ carryless 128 x y → result ≡ specs.gcm.times x y
-    }
+pub(crate) fn reduce(high: u128, low: u128) -> u128
+    ensures { result ≡ reduced (high * 2 ^ 128 + low) }
 {
     let high = high << 1 | low >> 127;
     let low = low << 1;

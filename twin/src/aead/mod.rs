@@ -19,6 +19,7 @@ mod gcm;
 mod ghash;
 mod lanes;
 mod poly1305;
+mod powers;
 mod wide;
 mod words;
 

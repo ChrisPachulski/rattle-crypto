@@ -1,4 +1,4 @@
--- Changed for rattle-crypto, 2026-12-31: the package is named crypto_aead here. 2027-01-01: sixteen blocks at once.
+-- Changed for rattle-crypto, 2026-12-31: the package is named crypto_aead here. 2027-01-01: sixteen blocks at once, also in GHASH.
 
 -- `src/gcm.rt`: AES and GHASH as SP 800-38D joins them.
 from RattleGenerated.Prelude use ThisTarget
@@ -13,6 +13,7 @@ from Rattle.crypto_aead.crate.closures use
     gcm-impl-Gcm-KEY_LEN-ROUND_KEYS-encrypt_counters-closure-1-FnMut-members,
     gcm-impl-Gcm-KEY_LEN-ROUND_KEYS-encrypt_wide_counters-closure-1-FnMut-members
 from Rattle.crypto_aead.crate.proofs.Authenticators use absorbed-all, addressed
+from Rattle.crypto_aead.crate.proofs.Blocks use in_parts
 from Rattle.crypto_aead.crate.proofs.Bytes use Below, below-append, length-little, words-rewritten, written-read
 from Rattle.crypto_aead.crate.proofs.Closures use made
 from Rattle.crypto_aead.crate.proofs.Lists use block-streamed, each_of, for_each, read
@@ -93,7 +94,10 @@ gcm-impl-Gcm-KEY_LEN-ROUND_KEYS-from_key-invariant_of-result generics known =
     let is : subkey ≡ of_big_endian (aes.cipher known.new-cipher.result (replicate 16 0)) =
           sym (big-read subkey known.swap_bytes-subkey.range)
           ∙ ap of_big_endian (known.swap_bytes-subkey.ensures.value.1 ∙ block) in
-    record { started = known.new.ensures.value ∙ ap (λ key. record { key = key; value = 0 }) is }
+    record {
+      same_subkey = known.new-powers.ensures.value ∙ sym (ap (λ running. running.key) known.new-ghash.ensures.value);
+      started = known.new-ghash.ensures.value ∙ ap (λ key. record { key = key; value = 0 }) is;
+    }
 
 -- A number under a nonce that ends in the same bytes as `n` in big-endian order, joined from words.
 joined_counter : (nonce : List ℕ) (a b c d n : ℕ)
@@ -254,6 +258,16 @@ gcm-impl-Construction-for-Gcm-KEY_LEN-ROUND_KEYS-key_stream-returns generics kno
     streamed block numbers (4 * batch) (blocks ∙ ap (λ count. map block (indices (4 * batch) count)) (sym four))
     ∙ ap₂ (λ start count. map (λ place. at (block (place / 16)) (place % 16)) (indices start (count * 16))) start four
 
+-- The blocks change the value, and not the key.
+pub gcm-impl-Construction-for-Gcm-KEY_LEN-ROUND_KEYS-tag-absorb_shared-2-requires :
+    needs.gcm-impl-Construction-for-Gcm-KEY_LEN-ROUND_KEYS-tag-absorb_shared-2-requires-goal
+gcm-impl-Construction-for-Gcm-KEY_LEN-ROUND_KEYS-tag-absorb_shared-2-requires generics known =
+    ap (λ running. running.key)
+      (known.absorb_shared.ensures.value
+        ∙ absorbed-all gcm.after_block known.clone-ghash.result (blocks_of (padded known.args.associated_data.now)))
+    ∙ ap (λ running. running.key) known.clone-ghash.ensures.value
+    ∙ sym known.invariant_of-self.same_subkey
+
 pub gcm-impl-Construction-for-Gcm-KEY_LEN-ROUND_KEYS-tag-returns :
     needs.gcm-impl-Construction-for-Gcm-KEY_LEN-ROUND_KEYS-tag-returns-goal
 gcm-impl-Construction-for-Gcm-KEY_LEN-ROUND_KEYS-tag-returns generics known =
@@ -284,7 +298,13 @@ gcm-impl-Construction-for-Gcm-KEY_LEN-ROUND_KEYS-tag-returns generics known =
           ∙ known.invariant_of-self.started
           ∙ ap (λ key. record { key = of_big_endian (aes.cipher key (replicate 16 0)); value = 0 })
               (sym known.fields_of-self.is) in
-    let absorbed = known.absorb_message.ensures.value
+    let after = absorbed gcm.after_block in
+    let absorbed = known.absorb.ensures.value
+          ∙ ap (λ running. after running known.to_be_bytes.result)
+              (known.absorb_shared-2.ensures.value
+                ∙ ap (λ running. foldl after running (blocks_of (padded ciphertext))) known.absorb_shared.ensures.value)
+          ∙ in_parts after known.clone-ghash.result associated_data ciphertext known.to_be_bytes.result
+              known.to_be_bytes.range-length
           ∙ ap₂ (λ running text. foldl (absorbed gcm.after_block) running (blocks_of text)) is_started
               (ap (λ lengths. padded associated_data ++ padded ciphertext ++ lengths) lengths)
           ∙ absorbed-all gcm.after_block started (blocks_of text) in

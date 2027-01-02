@@ -1,4 +1,4 @@
--- Changed for rattle-crypto, 2026-12-31: the package is named crypto_aead here.
+-- Changed for rattle-crypto, 2026-12-31: the package is named crypto_aead here. 2027-01-01: exports for several blocks at once.
 
 -- `reduce` of `src/ghash.rt`. It takes 2 ^ 127 * y to y, and a step of `times_x` undoes one doubling before it. Both
 -- are equations between additive functions, so they hold once they hold for the powers of two, which is computed.
@@ -7,7 +7,7 @@ from Prim.Native.Nat use bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+
 from Rattle.crypto_aead.crate.proofs.Ghash.Carryless use last_apart
 from Rattle.crypto_aead.crate.proofs.Polynomials use IsAdditive, at_choice, exchanged, product_congr
 from Rattle.crypto_aead.specs.Gcm use times, times_x
-from Rattle.crypto_aead.specs.Internal.Products use carryless
+from Rattle.crypto_aead.specs.Internal.Products use carryless, folded, mixed, reduced
 from Rattle.crypto_aead.specs.Polynomials use product
 from native.Bits use
     bit_xor-div-two-pow, bit_xor-mod-two-pow, bit_xor-mul-two-pow, bit_xor_comm, bit_xor_self, digit_laws,
@@ -18,7 +18,7 @@ from std.Bool use Bool, cond, true
 from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
 
 mod _ {f : ℕ → ℕ} (is_additive : IsAdditive f) where
-  at_zero : f 0 ≡ 0
+  pub at_zero : f 0 ≡ 0
   at_zero = is_additive 0 0 ∙ bit_xor_self (f 0)
 
   added : {g : ℕ → ℕ} → IsAdditive g → IsAdditive λ w. bit_xor (f w) (g w)
@@ -33,7 +33,7 @@ parted : (w place : ℕ)
 parted w place below = rw (← mod-eq_of_lt below) (eq_of_test_bit-eq _ _ λ i. simp digit_laws grind_qf)
 
 -- Additive functions agree on all numbers of `count` bits if they do on the powers of two.
-same : {f g : ℕ → ℕ} → IsAdditive f → IsAdditive g → (count : ℕ)
+pub same : {f g : ℕ → ℕ} → IsAdditive f → IsAdditive g → (count : ℕ)
     → all_below count (λ place. eqb (f (2 ^ place)) (g (2 ^ place))) ≡ true
     → (w : ℕ) → w < 2 ^ count → f w ≡ g w
 same {f} {g} one two zero _ w below =
@@ -52,17 +52,6 @@ same {f} {g} one two (suc count) agree w below =
     ∙ sym (two _ _)
     ∙ ap g (sym split)
 
--- The formula of the code, for the halves of a product that has moved up by one place.
-unfoldable pub folded : ℕ → ℕ
-folded low =
-    bit_xor (bit_xor (bit_xor low (low * 2 ^ 127 % 2 ^ 128)) (low * 2 ^ 126 % 2 ^ 128)) (low * 2 ^ 121 % 2 ^ 128)
-
-unfoldable pub mixed : (high folded : ℕ) → ℕ
-mixed high it = bit_xor (bit_xor (bit_xor (bit_xor high it) (it / 2 ^ 1)) (it / 2 ^ 2)) (it / 2 ^ 7)
-
-unfoldable pub reduced : ℕ → ℕ
-reduced w = mixed (w / 2 ^ 127 % 2 ^ 128) (folded (w * 2 ^ 1 % 2 ^ 128))
-
 shifted_up : (place : ℕ) → IsAdditive λ w. w * 2 ^ place % 2 ^ 128
 shifted_up place = after (bit_xor-mul-two-pow place) (bit_xor-mod-two-pow 128)
 
@@ -74,7 +63,7 @@ folded-xor =
         (shifted_up 126))
       (shifted_up 121)
 
-reduced-xor : IsAdditive reduced
+pub reduced-xor : IsAdditive reduced
 unfolding reduced mixed
 reduced-xor =
     let it : ℕ → ℕ = λ w. folded (w * 2 ^ 1 % 2 ^ 128) in
@@ -84,7 +73,7 @@ reduced-xor =
     let is_high : IsAdditive high = after (bit_xor-div-two-pow 127) (bit_xor-mod-two-pow 128) in
     added (added (added (added {f = high} is_high is_it) (down 1)) (down 2)) (down 7)
 
-times_x-xor : IsAdditive times_x
+pub times_x-xor : IsAdditive times_x
 unfolding times_x
 times_x-xor a b = eq_of_test_bit-eq _ _ λ i. simp digit_laws grind_qf
 

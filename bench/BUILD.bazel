@@ -9,3 +9,16 @@ rattle_binary(
         "@rattle//library/std",
     ],
 )
+
+# The same with AES instructions: build it with --define=rattle_crypto_aes=instructions.
+rattle_binary(
+    name = "bench_crypto_instructions",
+    cc_deps = [],
+    o3 = True,
+    proved = False,
+    tags = ["manual"],
+    deps = [
+        "//:rattle_crypto",
+        "@rattle//library/std",
+    ],
+)

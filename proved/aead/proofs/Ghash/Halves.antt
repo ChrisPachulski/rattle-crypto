@@ -1,4 +1,4 @@
--- Changed for rattle-crypto, 2026-12-31: the package is named crypto_aead here.
+-- Changed for rattle-crypto, 2026-12-31: the package is named crypto_aead here. 2027-01-01: exports for several blocks at once.
 
 -- Karatsuba's method in `absorb` of `src/ghash.rt`: three products of halves give the product of two blocks.
 mod Halves where
@@ -14,7 +14,7 @@ from native.Nat use mod-eq_of_lt, mod-lt
 from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
 
 -- What is left of the middle product once both others are taken out.
-left_over : (a b c d : ℕ) → bit_xor (bit_xor (bit_xor (bit_xor a b) (bit_xor c d)) a) d ≡ bit_xor b c
+pub left_over : (a b c d : ℕ) → bit_xor (bit_xor (bit_xor (bit_xor a b) (bit_xor c d)) a) d ≡ bit_xor b c
 left_over a b c d = eq_of_test_bit-eq _ _ λ i. simp digit_laws grind_qf
 
 -- The code spreads the middle product over both halves of the result.

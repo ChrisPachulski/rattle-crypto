@@ -1,4 +1,4 @@
--- Changed for rattle-crypto, 2026-12-31: the package is named crypto_aead here.
+-- Changed for rattle-crypto, 2026-12-31: the package is named crypto_aead here. 2027-01-01: `in_parts`.
 
 -- Messages cut into blocks of 16 bytes.
 mod Blocks where
@@ -9,7 +9,7 @@ from Rattle.crypto_aead.crate.proofs.Bytes use
     EachLong, flattened-rows, length-flattened, rows-flattened, rows-long
 from Rattle.crypto_aead.specs.Bytes use blocks_of, padded
 from native.List use length, length-append, length-replicate, replicate, take_of_length-le
-from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.List use List, [], append_assoc, foldl, foldl-append, ◌++◌, ◌∷◌
 from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
 
 ceil-add : (count more : ℕ) → div_ceil (count * 16 + more) 16 ≡ count + div_ceil more 16
@@ -71,3 +71,19 @@ blocks-padded blocks rest text longs is =
     ap₂ (λ text zeros. blocks_of (text ++ replicate zeros 0)) (sym is) zeros
     ∙ ap blocks_of (append_assoc (flattened blocks) rest (replicate ((16 - length rest % 16) % 16) 0))
     ∙ blocks-after blocks (padded rest) longs
+
+-- A message in three parts, of which the first two are padded and the last one is a block.
+pub in_parts : {State : Type 0} (after : State → List ℕ → State) (state : State) (front middle last : List ℕ)
+    → length last ≡ 16
+    → after (foldl after (foldl after state (blocks_of (padded front))) (blocks_of (padded middle))) last
+      ≡ foldl after state (blocks_of (padded front ++ padded middle ++ last))
+in_parts after state front middle last long =
+    sym
+      (ap (foldl after state)
+          (ap blocks_of (append_assoc (padded front) (padded middle) last)
+            ∙ blocks-append (padded front) (padded middle ++ last) (length-padded front)
+            ∙ ap (λ blocks. blocks_of (padded front) ++ blocks)
+                (blocks-append (padded middle) last (length-padded middle)
+                  ∙ ap (λ blocks. blocks_of (padded middle) ++ blocks) (one-block last long)))
+        ∙ foldl-append after state (blocks_of (padded front)) (blocks_of (padded middle) ++ [ last ])
+        ∙ foldl-append after (foldl after state (blocks_of (padded front))) (blocks_of (padded middle)) [ last ])

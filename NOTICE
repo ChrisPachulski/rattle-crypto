@@ -6,8 +6,8 @@ follow theirs, and short declarations are the same. Their licences are kept here
 The proved cores (proved/, and twin/, which is made from it) contain code, definitions and proofs of the
 projects under "Copied into proved/" at the end of this file.
 
-twin/src/gcm/hardware.rs (from tools/twin_overrides/gcm/) is our own Rust for the processor's AES and carry-less
-multiply instructions. Its method, GHASH as POLYVAL over reversed bytes with the products of eight blocks reduced
+twin/src/gcm/hardware.rs (from tools/twin_overrides/gcm/) and native/gcm/c/gcm.c are our own Rust and C for the processor's
+AES and carry-less multiply instructions. Their method, GHASH as POLYVAL over reversed bytes with the products of eight blocks reduced
 together, is that of RFC 8452 and of the crates aes-gcm and ghash and of BearSSL, whose licences are below.
 
 src/signature.rs follows the names and decisions of ring 0.17.14 (Apache-2.0 AND ISC). A comparison of the
@@ -458,7 +458,9 @@ rattlebell/fundamentals (Apache-2.0: third_party/APACHE-2.0.txt, and proved/aead
     named crypto_aead (each file this touched says so at its top), and BUILD.bazel is ours. AES-GCM makes its
     key stream sixteen blocks at a time on vectors, where the original makes four blocks at a time on 64-bit
     words: src/wide.rt and src/lanes.rt and what belongs to them in specs/ and proofs/ are new, and
-    src/{aes,construction,gcm}.rt and their proofs are changed. Each of these files says so at its top.
+    src/{aes,construction,gcm}.rt and their proofs are changed. GHASH takes sixteen blocks to one reduction, where
+    the original reduces after each: src/powers.rt and what belongs to it in specs/ and proofs/ are new, and
+    src/ghash.rt and its proofs are changed. Each of these files says so at its top.
   - proved/blake2s and proved/rfc7693/lemmas/Stream.antt: parts started from packages/blake2 at commit
     47daff1a4202. Modified: each file says so at its top.
 

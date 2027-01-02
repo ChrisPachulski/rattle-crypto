@@ -1,13 +1,16 @@
--- Changed for rattle-crypto, 2026-12-31: the package is named crypto_aead here.
+-- Changed for rattle-crypto, 2026-12-31: the package is named crypto_aead here. 2027-01-01: sixteen blocks to one reduction.
 
 -- The partial products of `times`, as the XOR of those that its loops have done.
 from RattleGenerated.Prelude use ThisTarget
 mod Ghash {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌^◌
-from Rattle.crypto_aead.crate.given {𝓁} use ghash-impl-Factor-times-given
+from Rattle.crypto_aead.crate.given {𝓁} use
+    ghash-impl-Factor-times-given, ghash-impl-Ghash-absorb_groups-given, ghash-impl-Ghash-absorb_shared-given
 from Rattle.crypto_aead.specs.Bytes use at
+from Rattle.crypto_aead.specs.Gcm use after_block
+from Rattle.crypto_aead.specs.Internal.Authenticators use absorbed
 from Rattle.crypto_aead.specs.Internal.Products use carryless
-from std.List use List
+from std.List use List, foldl
 from std.Path use ◌≡◌
 
 -- The first `count` of the four integer products whose parts meet at `place`.
@@ -29,4 +32,19 @@ ghash-impl-Factor-times = record {
   loop-part = λ now. now.sum ≡ crossed now.parts now.fields_of-self.parts now.place now.part;
   -- The highest coefficients come one by one.
   loop-bit = λ now. now.product ≡ carryless now.bit now.other now.fields_of-self.word;
+}
+
+-- What is left leads from here where all of it leads from the start.
+abbrev pub ghash-impl-Ghash-absorb_groups : ghash-impl-Ghash-absorb_groups-given {0}
+ghash-impl-Ghash-absorb_groups = record {
+  loop-group = λ now.
+      foldl (foldl (after_block now.powers.now)) now.self.old.value now.group-iterator
+      ≡ foldl (foldl (after_block now.powers.now)) now.self-initial.old.value now.group-iterator-initial;
+}
+
+abbrev pub ghash-impl-Ghash-absorb_shared : ghash-impl-Ghash-absorb_shared-given {0}
+ghash-impl-Ghash-absorb_shared = record {
+  loop-block = λ now.
+      foldl (absorbed after_block) now.self.old now.block-iterator
+      ≡ foldl (absorbed after_block) now.self-initial.old now.block-iterator-initial;
 }

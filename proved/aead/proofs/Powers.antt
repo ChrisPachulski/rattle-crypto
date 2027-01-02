@@ -1,0 +1,538 @@
+-- Written for rattle-crypto, 2027-01-01.
+
+-- `src/powers.rt`: sixteen blocks that share one reduction give what one block after the other gives.
+from RattleGenerated.Prelude use ThisTarget
+mod Powers {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.crypto_aead.crate.needs {𝓁} as needs
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.core.specs.Sequences.Array use indices
+from Rattle.crypto_aead.crate.closures use powers-impl-Powers-absorb-closure-1-FnMut-members
+from Rattle.crypto_aead.crate.invariants.Ghash {𝓁} use crossed, gathered
+from Rattle.crypto_aead.crate.proofs.Closures use made
+from Rattle.crypto_aead.crate.proofs.Ghash.Field use at_once, step
+from Rattle.crypto_aead.crate.proofs.Ghash.Parts use cut-le
+from Rattle.crypto_aead.crate.proofs.Ghash.Places {𝓁} use whole
+from Rattle.crypto_aead.crate.proofs.Ghash.Sums use
+    Grid, combined, of_halves, on_grid, on_grid_congr, sixteen_blocks, spread, summed_congr, turned
+from Rattle.crypto_aead.crate.proofs.Lists use for_each, indexed, read, read_or
+from Rattle.crypto_aead.crate.proofs.Polynomials use product-add
+from Rattle.crypto_aead.specs.Bytes use at
+from Rattle.crypto_aead.specs.Gcm use after_block, times
+from Rattle.crypto_aead.specs.Internal.Lanes use lane
+from Rattle.crypto_aead.specs.Internal.Products use
+    EachCell, carryless, cell, cut, part_of, power, reduced, sixteen, summed, weighted
+from Rattle.crypto_aead.specs.Polynomials use product
+from RattleLanguage.Target use address_space
+from native.Bits use
+    bit_and-two-pow-sub-one, bit_and_assoc, bit_xor-lt-two-pow, bit_xor-zero, bit_xor_comm, digit_laws,
+    eq_of_test_bit-eq, test_bit, test_bit_of_lt-two-pow, two-pow-le-two-pow, zero-bit_xor
+from native.List use
+    get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-map, length-set, replicate, set
+from native.Nat use mod-eq_of_lt, mul-le-mul_left
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], foldl, map, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Rows and lanes
+
+each_row : {Holds : ℕ → Type 0} → Holds 0 → Holds 1 → Holds 2 → Holds 3 → (row : ℕ) → row < 4 → Holds row
+each_row {Holds} a b c d = for_each 4 {Holds = Holds} (a, (b, (c, (d, tt))))
+
+-- A lane of a vector that was read from its row.
+of_row : (rows : List (List ℕ)) (row i : ℕ) {vector : List ℕ}
+    → get_elem? rows row ≡ some vector → at vector i ≡ cell rows row i
+of_row rows row i found = ap (λ vector. at vector i) (sym (read_or rows row [] found))
+
+low_half : (word : ℕ) → bit_and word 0xffffffff ≡ word % 2 ^ 32
+low_half word = bit_and-two-pow-sub-one 32 word
+
+pub powers-low_halves-returns : needs.powers-low_halves-returns-goal
+powers-low_halves-returns known i inside =
+    let numbers = known.args.numbers.now in
+    let first = 4 * known.args.at in
+    let result = known.row.result in
+    let one : (i value at_place lane : ℕ) → get_elem? numbers at_place ≡ some value → at_place ≡ first + i
+            → lane ≡ value % 2 ^ 64 → lane ≡ at numbers (first + i) % 2 ^ 64 =
+          λ i value at_place lane found is_place is.
+            is ∙ ap (λ it. it % 2 ^ 64) (sym (read numbers at_place found) ∙ ap (at numbers) is_place) in
+    let is = λ (i : ℕ). ap (λ list. at list i) known.row.ensures.value in
+    each_row {Holds = λ i. at result i ≡ at numbers (first + i) % 2 ^ 64}
+      (one 0 _ _ _ known.element-numbers.is omega (is 0)) (one 1 _ _ _ known.element-numbers-2.is omega (is 1))
+      (one 2 _ _ _ known.element-numbers-3.is omega (is 2)) (one 3 _ _ _ known.element-numbers-4.is omega (is 3)) i inside
+
+pub powers-high_halves-returns : needs.powers-high_halves-returns-goal
+powers-high_halves-returns known i inside =
+    let numbers = known.args.numbers.now in
+    let first = 4 * known.args.at in
+    let result = known.row.result in
+    let one : (i value at_place lane moved : ℕ) → get_elem? numbers at_place ≡ some value
+            → at_place ≡ first + i → value < 2 ^ 128 → moved ≡ value / 2 ^ 64 → lane ≡ moved % 2 ^ 64
+            → lane ≡ at numbers (first + i) / 2 ^ 64 =
+          λ i value at_place lane moved found is_place below is_moved is.
+            is
+            ∙ omega only (is_moved, below)
+            ∙ ap (λ it. it / 2 ^ 64) (sym (read numbers at_place found) ∙ ap (at numbers) is_place) in
+    let is = λ (i : ℕ). ap (λ list. at list i) known.row.ensures.value in
+    each_row {Holds = λ i. at result i ≡ at numbers (first + i) / 2 ^ 64}
+      (one 0 _ _ _ _ known.element-numbers.is omega known.ranges-numbers.value known.shr.ensures.value.1 (is 0))
+      (one 1 _ _ _ _ known.element-numbers-2.is omega known.ranges-numbers-2.value known.shr-2.ensures.value.1 (is 1))
+      (one 2 _ _ _ _ known.element-numbers-3.is omega known.ranges-numbers-3.value known.shr-3.ensures.value.1 (is 2))
+      (one 3 _ _ _ _ known.element-numbers-4.is omega known.ranges-numbers-4.value known.shr-4.ensures.value.1 (is 3)) i inside
+
+pub powers-sums-returns : needs.powers-sums-returns-goal
+powers-sums-returns known row i few inside =
+    let left = known.args.left.now in
+    let right = known.args.right.now in
+    let result = [ known.xor.result, known.xor-2.result, known.xor-3.result, known.xor-4.result ] in
+    let both : (row : ℕ) (a b : List ℕ) → get_elem? left row ≡ some a → get_elem? right row ≡ some b
+            → bit_xor (at a i) (at b i) ≡ bit_xor (cell left row i) (cell right row i) =
+          λ row a b found found'. ap₂ bit_xor (of_row left row i found) (of_row right row i found') in
+    each_row {Holds = λ row. cell result row i ≡ bit_xor (cell left row i) (cell right row i)}
+      (known.xor.ensures.value i inside ∙ both 0 _ _ known.element-left.is known.element-right.is)
+      (known.xor-2.ensures.value i inside ∙ both 1 _ _ known.element-left-2.is known.element-right-2.is)
+      (known.xor-3.ensures.value i inside ∙ both 2 _ _ known.element-left-3.is known.element-right-3.is)
+      (known.xor-4.ensures.value i inside ∙ both 3 _ _ known.element-left-4.is known.element-right-4.is) row few
+
+pub powers-lower_words-returns : needs.powers-lower_words-returns-goal
+powers-lower_words-returns known row i few inside =
+    let words = known.args.words.now in
+    let result = [ known.and.result, known.and-2.result, known.and-3.result, known.and-4.result ] in
+    let masked : (row : ℕ) (a : List ℕ) → get_elem? words row ≡ some a
+            → bit_and (at a i) (at known.all-mask.result i) ≡ cell words row i % 2 ^ 32 =
+          λ row a found.
+          ap₂ bit_and (of_row words row i found) (known.all-mask.ensures.value i inside) ∙ low_half (cell words row i) in
+    each_row {Holds = λ row. cell result row i ≡ cell words row i % 2 ^ 32}
+      (known.and.ensures.value i inside ∙ masked 0 _ known.element-words.is)
+      (known.and-2.ensures.value i inside ∙ masked 1 _ known.element-words-2.is)
+      (known.and-3.ensures.value i inside ∙ masked 2 _ known.element-words-3.is)
+      (known.and-4.ensures.value i inside ∙ masked 3 _ known.element-words-4.is) row few
+
+pub powers-higher_words-returns : needs.powers-higher_words-returns-goal
+powers-higher_words-returns known row i few inside =
+    let words = known.args.words.now in
+    let result = [ known.down.result, known.down-2.result, known.down-3.result, known.down-4.result ] in
+    let one : (row : ℕ) (a : List ℕ) (lane : ℕ) → get_elem? words row ≡ some a → at a i < 2 ^ 64
+            → lane ≡ at a i / 2 ^ 32 → (lane ≡ cell words row i / 2 ^ 32) × (lane < 2 ^ 32) =
+          λ row a lane found below is. (is ∙ ap (λ it. it / 2 ^ 32) (of_row words row i found), omega only (is, below)) in
+    each_row {Holds = λ row. (cell result row i ≡ cell words row i / 2 ^ 32) × (cell result row i < 2 ^ 32)}
+      (one 0 _ _ known.element-words.is (known.ranges-words.value-lanes i inside) (known.down.ensures.value i inside))
+      (one 1 _ _ known.element-words-2.is (known.ranges-words-2.value-lanes i inside) (known.down-2.ensures.value i inside))
+      (one 2 _ _ known.element-words-3.is (known.ranges-words-3.value-lanes i inside) (known.down-3.ensures.value i inside))
+      (one 3 _ _ known.element-words-4.is (known.ranges-words-4.value-lanes i inside) (known.down-4.ensures.value i inside))
+      row few
+
+-- ## Products of half words
+
+pub powers-impl-Halves-new-invariant_of-result : needs.powers-impl-Halves-new-invariant_of-result-goal
+powers-impl-Halves-new-invariant_of-result known =
+    let words = known.args.words in
+    let parts = [ known.cut_every_fourth.result, known.cut_every_fourth-2.result, known.cut_every_fourth-3.result,
+          known.cut_every_fourth-4.result ] in
+    record {
+      are_cut = λ row i few inside.
+        (known.requires row i few inside,
+          each_row {Holds = λ row. part_of parts row i ≡ cut (cell words row i)}
+            (known.cut_every_fourth.ensures.value i inside ∙ ap cut (of_row words 0 i known.element-words.is))
+            (known.cut_every_fourth-2.ensures.value i inside ∙ ap cut (of_row words 1 i known.element-words-2.is))
+            (known.cut_every_fourth-3.ensures.value i inside ∙ ap cut (of_row words 2 i known.element-words-3.is))
+            (known.cut_every_fourth-4.ensures.value i inside ∙ ap cut (of_row words 3 i known.element-words-4.is)) row few);
+    }
+
+-- What is left of four sums without their carries.
+abbrev clear : (a b c d : ℕ) → ℕ
+clear a b c d =
+    bit_xor
+      (bit_xor (bit_xor (bit_and a 0x1111111111111111) (bit_and b 0x2222222222222222)) (bit_and c 0x4444444444444444))
+      (bit_and d 0x8888888888888888)
+
+clear-xor : (a b c d a' b' c' d' : ℕ)
+    → clear (bit_xor a a') (bit_xor b b') (bit_xor c c') (bit_xor d d') ≡ bit_xor (clear a b c d) (clear a' b' c' d')
+clear-xor a b c d a' b' c' d' = eq_of_test_bit-eq _ _ λ i. simp digit_laws grind_qf
+
+pub powers-without_carries-returns : needs.powers-without_carries-returns-goal
+powers-without_carries-returns known i inside =
+    let sums = known.args.sums.now in
+    known.xor-3.ensures.value i inside
+    ∙ ap₂ bit_xor
+        (known.xor-2.ensures.value i inside
+          ∙ ap₂ bit_xor
+              (known.xor.ensures.value i inside
+                ∙ ap₂ bit_xor
+                    (known.and-place0.ensures.value i inside
+                      ∙ ap₂ bit_and (of_row sums 0 i known.element-sums.is) (known.all.ensures.value i inside))
+                    (known.and-place1.ensures.value i inside
+                      ∙ ap₂ bit_and (of_row sums 1 i known.element-sums-2.is) (known.all-2.ensures.value i inside)))
+              (known.and-place2.ensures.value i inside
+                ∙ ap₂ bit_and (of_row sums 2 i known.element-sums-3.is) (known.all-3.ensures.value i inside)))
+        (known.and-place3.ensures.value i inside
+          ∙ ap₂ bit_and (of_row sums 3 i known.element-sums-4.is) (known.all-4.ensures.value i inside))
+
+-- Four products of parts, in the order of the code, are those of one place.
+met : (x y place s : ℕ) {a b c d e f g h : ℕ} → x < 2 ^ 32 → y < 2 ^ 32 → place < 4
+    → a ≡ at (cut x) 0 → b ≡ at (cut x) 1 → c ≡ at (cut x) 2 → d ≡ at (cut x) 3
+    → e ≡ at (cut y) ((place + 4 - 0) % 4)
+    → f ≡ at (cut y) ((place + 4 - 1) % 4)
+    → g ≡ at (cut y) ((place + 4 - 2) % 4)
+    → h ≡ at (cut y) ((place + 4 - 3) % 4)
+    → bit_xor
+        (bit_xor (bit_xor (bit_xor s ((a % 2 ^ 32) * (e % 2 ^ 32))) ((b % 2 ^ 32) * (f % 2 ^ 32)))
+          ((c % 2 ^ 32) * (g % 2 ^ 32)))
+        ((d % 2 ^ 32) * (h % 2 ^ 32))
+      ≡ bit_xor s (crossed (cut x) (cut y) place 4)
+unfolding crossed
+met x y place s fits fits' small is_a is_b is_c is_d is_e is_f is_g is_h =
+    let under : (word p : ℕ) → word < 2 ^ 32 → p < 4 → at (cut word) p % 2 ^ 32 ≡ at (cut word) p =
+          λ word p below which. omega only (cut-le word p which, below) in
+    let one : (p left right : ℕ) → p < 4
+            → left ≡ at (cut x) p → right ≡ at (cut y) ((place + 4 - p) % 4)
+            → (left % 2 ^ 32) * (right % 2 ^ 32) ≡ at (cut x) p * at (cut y) ((place + 4 - p) % 4) =
+          λ p left right which is_left is_right.
+            ap₂ ◌*◌ (ap (λ it. it % 2 ^ 32) is_left ∙ under x p fits which)
+              (ap (λ it. it % 2 ^ 32) is_right ∙ under y _ fits' (omega only)) in
+    ap₂ bit_xor
+      (ap₂ bit_xor (ap₂ bit_xor (ap (bit_xor s) (one 0 _ _ omega is_a is_e)) (one 1 _ _ omega is_b is_f))
+        (one 2 _ _ omega is_c is_g))
+      (one 3 _ _ omega is_d is_h)
+    ∙ apart s _ _ _ _
+  where
+    apart : (s a b c d : ℕ)
+        → bit_xor (bit_xor (bit_xor (bit_xor s a) b) c) d ≡ bit_xor s (bit_xor (bit_xor (bit_xor (bit_xor 0 a) b) c) d)
+    apart s a b c d = eq_of_test_bit-eq _ _ λ i. simp digit_laws grind_qf
+
+crossed-lt : (x y place : ℕ) → x < 2 ^ 32 → y < 2 ^ 32 → place < 4 → crossed (cut x) (cut y) place 4 < 2 ^ 64
+unfolding crossed
+crossed-lt x y place fits fits' small =
+    let one : (p : ℕ) → p < 4 → at (cut x) p * at (cut y) ((place + 4 - p) % 4) < 2 ^ 64 =
+          λ p which. product-lt (at (cut x) p) (at (cut y) ((place + 4 - p) % 4)) (omega only (cut-le x p which, fits))
+            (omega only (cut-le y ((place + 4 - p) % 4) (omega only), fits')) in
+    bit_xor-lt-two-pow 64 _ _
+      (bit_xor-lt-two-pow 64 _ _
+        (bit_xor-lt-two-pow 64 _ _ (bit_xor-lt-two-pow 64 0 _ omega (one 0 omega)) (one 1 omega)) (one 2 omega))
+      (one 3 omega)
+  where
+    product-lt : (a b : ℕ) → a < 2 ^ 32 → b < 2 ^ 32 → a * b < 2 ^ 64
+    product-lt a b below below' =
+        let most = mul-le-mul_left {m = b} {n = 2 ^ 32} a (omega only below') in omega only (most, below)
+
+no_product : (count : ℕ) (has : ℕ → Bool) (y : ℕ) → ((i : ℕ) → has i ≡ false) → product (λ n. 2 * n) count has y ≡ 0
+unfolding product
+no_product zero _ _ _ = refl
+no_product (suc count) has y none =
+    ap₂ bit_xor (ap (λ it. cond it y 0) (none 0)) (no_product count (λ i. has (suc i)) (2 * y) λ i. none (suc i))
+
+-- The four sums for two half words, without their carries, are their product.
+of_places : (x y : ℕ) → x < 2 ^ 32 → y < 2 ^ 32
+    → let sum = λ (place : ℕ). crossed (cut x) (cut y) place 4 in
+      clear (sum 0) (sum 1) (sum 2) (sum 3) ≡ carryless 32 x y
+unfolding gathered
+of_places x y fits fits' =
+    let sum = λ (place : ℕ). crossed (cut x) (cut y) place 4 in
+    let narrow : (c wide : ℕ) → c < 2 ^ 64 → bit_and c (bit_and 0xffffffffffffffff wide) ≡ bit_and c wide =
+          λ c wide below.
+            sym (bit_and_assoc c 0xffffffffffffffff wide)
+            ∙ ap (λ it. bit_and it wide) (bit_and-two-pow-sub-one 64 c ∙ mod-eq_of_lt below) in
+    let fits_64 = λ (place : ℕ) (small : place < 4). crossed-lt x y place fits fits' small in
+    ap₂ bit_xor
+      (ap₂ bit_xor
+        (ap₂ bit_xor
+          (narrow (sum 0) 0x11111111111111111111111111111111 (fits_64 0 omega) ∙ sym (zero-bit_xor _))
+          (narrow (sum 1) 0x22222222222222222222222222222222 (fits_64 1 omega)))
+        (narrow (sum 2) 0x44444444444444444444444444444444 (fits_64 2 omega)))
+      (narrow (sum 3) 0x88888888888888888888888888888888 (fits_64 3 omega))
+    ∙ whole x y (omega only fits) (omega only fits')
+    ∙ product-add (λ n. 2 * n) 32 28 (test_bit x) y
+    ∙ ap (bit_xor (carryless 32 x y))
+        (no_product 28 (λ i. test_bit x (32 + i)) _ λ i. test_bit_of_lt-two-pow 32 x (32 + i) fits (omega only))
+    ∙ bit_xor-zero _
+
+pub powers-add_products-returns : needs.powers-add_products-returns-goal
+powers-add_products-returns known i x y inside fits fits' is_x are_right =
+    let sums = known.args.sums in
+    let cuts = known.cut_every_fourth-a.result in
+    let right = known.args.right.now in
+    let are_left = known.cut_every_fourth-a.ensures.value i inside ∙ ap cut is_x in
+    -- Lane `i` of a part, among the four parts of that lane.
+    let part : (planes : List (List ℕ)) (word p : ℕ) (vector : List ℕ) → p < 4 → lane i planes ≡ cut word
+            → get_elem? planes p ≡ some vector → at vector i ≡ at (cut word) p =
+          λ planes word p vector few are found. of_row planes p i found ∙ sym (lane_at planes i p) ∙ ap (λ list. at list p) are in
+    let is_a = part cuts x 0 _ omega are_left known.element-value.is in
+    let is_b = part cuts x 1 _ omega are_left known.element-value-2.is in
+    let is_c = part cuts x 2 _ omega are_left known.element-value-3.is in
+    let is_d = part cuts x 3 _ omega are_left known.element-value-4.is in
+    let is_e = part right y 0 _ omega are_right known.element-right.is in
+    let is_f = part right y 1 _ omega are_right known.element-right-2.is in
+    let is_g = part right y 2 _ omega are_right known.element-right-3.is in
+    let is_h = part right y 3 _ omega are_right known.element-right-4.is in
+    let sum = λ (place : ℕ). crossed (cut x) (cut y) place 4 in
+    let place0 = known.add_four.ensures.value i inside
+          ∙ met x y 0 _ fits fits' omega is_a is_b is_c is_d is_e is_h is_g is_f
+          ∙ ap (λ it. bit_xor it (sum 0)) (of_row sums 0 i known.element-sums.is) in
+    let place1 = known.add_four-2.ensures.value i inside
+          ∙ met x y 1 _ fits fits' omega is_a is_b is_c is_d is_f is_e is_h is_g
+          ∙ ap (λ it. bit_xor it (sum 1)) (of_row sums 1 i known.element-sums-2.is) in
+    let place2 = known.add_four-3.ensures.value i inside
+          ∙ met x y 2 _ fits fits' omega is_a is_b is_c is_d is_g is_f is_e is_h
+          ∙ ap (λ it. bit_xor it (sum 2)) (of_row sums 2 i known.element-sums-3.is) in
+    let place3 = known.add_four-4.ensures.value i inside
+          ∙ met x y 3 _ fits fits' omega is_a is_b is_c is_d is_h is_g is_f is_e
+          ∙ ap (λ it. bit_xor it (sum 3)) (of_row sums 3 i known.element-sums-4.is) in
+    (λ t. clear (place0 t) (place1 t) (place2 t) (place3 t))
+    ∙ clear-xor _ _ _ _ _ _ _ _
+    ∙ ap (bit_xor (clear (cell sums 0 i) (cell sums 1 i) (cell sums 2 i) (cell sums 3 i))) (of_places x y fits fits')
+  where
+    lane_at : (planes : List (List ℕ)) (i p : ℕ) → at (lane i planes) p ≡ at (get_or planes p []) i
+    lane_at [] _ _ = refl
+    lane_at (_ ∷ _) _ zero = refl
+    lane_at (_ ∷ planes) i (suc p) = lane_at planes i p
+
+pub powers-impl-Halves-sum_products-returns : needs.powers-impl-Halves-sum_products-returns-goal
+unfolding replicate
+powers-impl-Halves-sum_products-returns known =
+    let left = known.args.left.now in
+    let words = known.fields_of-self.words in
+    let parts = known.fields_of-self.parts in
+    let cuts = known.invariant_of-self.are_cut in
+    let term : ℕ → ℕ → ℕ = λ row i. carryless 32 (cell left row i) (cell words row i) in
+    let result = known.words-a.result in
+    let each : (i : ℕ) → i < 4 → at result i ≡ summed 4 λ row. term row i = λ i inside.
+          let none : ℕ = at known.all.result i in
+          let start : clear none none none none ≡ 0 =
+                ap (λ it. clear it it it it) (known.all.ensures.value i inside) in
+          let other : (row : ℕ) (vectors : List (List ℕ)) → row < 4 → get_elem? parts row ≡ some vectors
+                  → lane i vectors ≡ cut (cell words row i) =
+                λ row vectors few found.
+                  ap (λ vectors. lane i vectors) (sym (read_or parts row [] found)) ∙ (cuts row i few inside).1 in
+          ap (λ list. at list i) known.words-a.ensures.value
+          ∙ known.without_carries.ensures.value i inside
+          ∙ known.add_products-fourth.ensures.value i _ _ inside (known.requires 3 i omega inside)
+              (cuts 3 i omega inside).0 (of_row left 3 i known.element-left-4.is) (other 3 _ omega known.element-self-parts-4.is)
+          ∙ ap (λ it. bit_xor it (term 3 i))
+              (known.add_products-third.ensures.value i _ _ inside (known.requires 2 i omega inside)
+                  (cuts 2 i omega inside).0 (of_row left 2 i known.element-left-3.is) (other 2 _ omega known.element-self-parts-3.is)
+                ∙ ap (λ it. bit_xor it (term 2 i))
+                    (known.add_products-second.ensures.value i _ _ inside (known.requires 1 i omega inside)
+                        (cuts 1 i omega inside).0 (of_row left 1 i known.element-left-2.is)
+                        (other 1 _ omega known.element-self-parts-2.is)
+                      ∙ ap (λ it. bit_xor it (term 1 i))
+                          (known.add_products-first.ensures.value i _ _ inside (known.requires 0 i omega inside)
+                              (cuts 0 i omega inside).0 (of_row left 0 i known.element-left.is)
+                              (other 0 _ omega known.element-self-parts.is)
+                            ∙ ap (λ it. bit_xor it (term 0 i)) start))) in
+    ap₂ bit_xor
+      (ap₂ bit_xor
+        (ap₂ bit_xor (sym (read result 0 known.element-value.is) ∙ each 0 omega ∙ sym (zero-bit_xor _))
+          (sym (read result 1 known.element-value-2.is) ∙ each 1 omega))
+        (sym (read result 2 known.element-value-3.is) ∙ each 2 omega))
+      (sym (read result 3 known.element-value-4.is) ∙ each 3 omega)
+    ∙ sym (turned 4 4 term)
+    ∙ ap (sixteen 32 left) (sym known.fields_of-self.is)
+
+-- ## Products of words
+
+abbrev Below32 : List (List ℕ) → Type 0
+Below32 rows = EachCell λ row i. cell rows row i < 2 ^ 32
+
+sum_below : (low high middle words : List (List ℕ))
+    → (EachCell λ row i. cell low row i ≡ cell words row i % 2 ^ 32)
+    → (EachCell λ row i. (cell high row i ≡ cell words row i / 2 ^ 32) × (cell high row i < 2 ^ 32))
+    → (EachCell λ row i. cell middle row i ≡ bit_xor (cell low row i) (cell high row i))
+    → Below32 middle
+sum_below low high middle words lows highs sums row i few inside =
+    subst (λ it. it < 2 ^ 32) (sym (sums row i few inside))
+      (bit_xor-lt-two-pow 32 _ _ (omega only (lows row i few inside)) (highs row i few inside).1)
+
+pub powers-impl-Words-new-new-2-requires : needs.powers-impl-Words-new-new-2-requires-goal
+powers-impl-Words-new-new-2-requires known row i few inside =
+    (known.higher_words-high.ensures.value row i few inside).1
+
+pub powers-impl-Words-new-new-3-requires : needs.powers-impl-Words-new-new-3-requires-goal
+powers-impl-Words-new-new-3-requires known =
+    sum_below known.lower_words-low.result known.higher_words-high.result _ known.args.words
+      known.lower_words-low.ensures.value known.higher_words-high.ensures.value known.sums-middle.ensures.value
+
+pub powers-impl-Words-sum_products-sum_products-higher-requires :
+    needs.powers-impl-Words-sum_products-sum_products-higher-requires-goal
+powers-impl-Words-sum_products-sum_products-higher-requires known row i few inside =
+    (known.higher_words-high.ensures.value row i few inside).1
+
+pub powers-impl-Words-sum_products-sum_products-requires : needs.powers-impl-Words-sum_products-sum_products-requires-goal
+powers-impl-Words-sum_products-sum_products-requires known =
+    sum_below known.lower_words-low.result known.higher_words-high.result _ known.args.left.now
+      known.lower_words-low.ensures.value known.higher_words-high.ensures.value known.sums-middle.ensures.value
+
+-- The three sums of products for the halves of two grids.
+three_sums : (half : ℕ) (x y : Grid) (low high middle low' high' middle' : List (List ℕ)) {lower higher cross sum : ℕ}
+    → (EachCell λ row i. cell low row i ≡ x row i % 2 ^ half)
+    → (EachCell λ row i. cell high row i ≡ x row i / 2 ^ half)
+    → (EachCell λ row i. cell middle row i ≡ bit_xor (cell low row i) (cell high row i))
+    → (EachCell λ row i. cell low' row i ≡ y row i % 2 ^ half)
+    → (EachCell λ row i. cell high' row i ≡ y row i / 2 ^ half)
+    → (EachCell λ row i. cell middle' row i ≡ bit_xor (cell low' row i) (cell high' row i))
+    → lower ≡ sixteen half low low'
+    → higher ≡ sixteen half high high'
+    → sum ≡ sixteen half middle middle'
+    → cross ≡ bit_xor (bit_xor sum lower) higher
+    → bit_xor (bit_xor lower (cross * 2 ^ half)) (higher * 2 ^ (half + half)) ≡ on_grid (half + half) x y
+three_sums half x y low high middle low' high' middle' {lower} {higher} are_low are_high are_middle are_low' are_high'
+      are_middle' is_lower is_higher is_sum is_cross =
+    ap (λ it. bit_xor (bit_xor lower (it * 2 ^ half)) (higher * 2 ^ (half + half))) is_cross
+    ∙ (λ t.
+        combined half
+          ((is_lower ∙ on_grid_congr half are_low are_low') t)
+          ((is_higher ∙ on_grid_congr half are_high are_high') t)
+          ((is_sum
+            ∙ on_grid_congr half
+                (λ row i few inside. are_middle row i few inside
+                  ∙ ap₂ bit_xor (are_low row i few inside) (are_high row i few inside))
+                (λ row i few inside. are_middle' row i few inside
+                  ∙ ap₂ bit_xor (are_low' row i few inside) (are_high' row i few inside))) t))
+    ∙ of_halves half x y
+
+pub powers-impl-Words-sum_products-returns : needs.powers-impl-Words-sum_products-returns-goal
+powers-impl-Words-sum_products-returns known =
+    let self = known.fields_of-self in
+    let halves = known.invariant_of-self.are_halves in
+    let lower = known.sum_products-lower.result in
+    let higher = known.sum_products-higher.result in
+    let cross = known.cross.result in
+    let small : cross * 2 ^ 32 % 2 ^ 128 ≡ cross * 2 ^ 32 = omega only known.cross.range in
+    let small' : higher * 2 ^ 64 % 2 ^ 128 ≡ higher * 2 ^ 64 = omega only known.sum_products-higher.range in
+    ap₂ (λ one two. bit_xor (bit_xor lower one) two) (known.shl.ensures.value.1 ∙ small) (known.shl-2.ensures.value.1 ∙ small')
+    ∙ three_sums 32 (cell known.args.left.now) (cell self.words) known.lower_words-low.result
+        known.higher_words-high.result known.sums-middle.result self.low self.high self.middle
+        known.lower_words-low.ensures.value
+        (λ row i few inside. (known.higher_words-high.ensures.value row i few inside).0)
+        known.sums-middle.ensures.value
+        (λ row i few inside. (halves row i few inside).0) (λ row i few inside. (halves row i few inside).1)
+        (λ row i few inside. (halves row i few inside).2)
+        known.sum_products-lower.ensures.value known.sum_products-higher.ensures.value known.sum_products.ensures.value
+        known.cross.is
+    ∙ ap (sixteen 64 known.args.left.now) (sym self.is)
+
+-- ## Sixteen blocks
+
+pub powers-impl-Powers-new-loop-index-init : needs.powers-impl-Powers-new-loop-index-init-goal
+unfolding replicate
+powers-impl-Powers-new-loop-index-init known zero _ = refl
+powers-impl-Powers-new-loop-index-init known (suc _) below = absurd (omega only below)
+
+-- The next power goes before the others.
+with_next : (numbers : List ℕ) (subkey index next : ℕ) → length numbers ≡ 16 → index < 16
+    → ((k : ℕ) → k < index → at numbers (15 - k) ≡ power subkey k)
+    → next ≡ power subkey index
+    → (k : ℕ) → k < suc index → at (set numbers (15 - index) next) (15 - k) ≡ power subkey k
+with_next numbers subkey index next long few before is k below = chosen (eqb k index) refl
+  where
+    chosen : (it : Bool) → eqb k index ≡ it → at (set numbers (15 - index) next) (15 - k) ≡ power subkey k
+    chosen true same =
+        let same : k ≡ index = grind only same in
+        ap (λ k. at (set numbers (15 - index) next) (15 - k)) same
+        ∙ get_or-set_same numbers (15 - index) next 0 (omega only long)
+        ∙ is
+        ∙ ap (power subkey) (sym same)
+    chosen false other =
+        let other : k ≢ index = grind only other in
+        get_or-set-ne numbers (15 - index) (15 - k) next 0 (λ same. other (omega only (same, below, few)))
+        ∙ before k (omega only (other, below))
+
+pub powers-impl-Powers-new-loop-index-preserved : needs.powers-impl-Powers-new-loop-index-preserved-goal
+powers-impl-Powers-new-loop-index-preserved known k below =
+    let index = known.loop-index.index in
+    let numbers = known.loop-index.numbers in
+    let subkey = known.args.subkey in
+    let next : (index + 1) % address_space known.target ≡ suc index = grind (auto, known.loop-index-test.is) in
+    let is : (j : ℕ) → index ≡ suc j → known.multiplied-numbers.result ≡ power subkey (suc j) =
+          λ j same.
+            known.multiplied-numbers.ensures.value
+            ∙ ap₂ times
+                (sym (read numbers (16 - index) known.element-numbers.is)
+                  ∙ ap (at numbers) {y = 15 - j} (omega only same)
+                  ∙ known.loop-index.invariant j (omega only same))
+                known.requires in
+    with_next numbers subkey index _ known.ranges-loop-index.numbers-length known.loop-index-test.is
+      known.loop-index.invariant
+      (ap (λ it. it) (is (index - 1) (omega only known.loop-index.is-between.0))
+        ∙ ap (power subkey) {x = suc (index - 1)} {y = index} (omega only known.loop-index.is-between.0))
+      k (subst (λ it. k < it) next below)
+
+pub powers-impl-Powers-new-invariant_of-result : needs.powers-impl-Powers-new-invariant_of-result-goal
+powers-impl-Powers-new-invariant_of-result known =
+    let numbers = known.loop-index.numbers in
+    let halves = known.halves-low.ensures.value in
+    let place : (k : ℕ) → k < 16 → at numbers k ≡ power known.args.subkey (15 - k) =
+          λ k below.
+            ap (at numbers) {y = 15 - (15 - k)} (omega only below)
+            ∙ known.loop-index.invariant (15 - k) (omega only known.loop-index-test.is) in
+    let seen : (found words : List (List ℕ)) → found ≡ words → (row i : ℕ) → cell found row i ≡ cell words row i =
+          λ found words same row i. ap (λ rows. cell rows row i) same in
+    record {
+      are_powers = λ row i few inside.
+        (seen _ _ known.new.ensures.value row i ∙ (halves row i few inside).0
+            ∙ ap (λ it. it % 2 ^ 64) (place (4 * row + i) (omega only (few, inside))),
+          seen _ _ known.new-2.ensures.value row i ∙ (halves row i few inside).1
+            ∙ ap (λ it. it / 2 ^ 64) (place (4 * row + i) (omega only (few, inside))),
+          seen _ _ known.new-3.ensures.value row i ∙ known.sums-middle.ensures.value row i few inside
+            ∙ ap₂ bit_xor (sym (seen _ _ known.new.ensures.value row i)) (sym (seen _ _ known.new-2.ensures.value row i)));
+    }
+
+-- One block after the other, with the blocks as numbers.
+as_numbers : (h digest : ℕ) (blocks : List (List ℕ))
+    → foldl (step h) digest (map of_big_endian blocks) ≡ foldl (after_block h) digest blocks
+as_numbers _ _ [] = refl
+as_numbers h digest (block ∷ blocks) = as_numbers h (after_block h digest block) blocks
+
+all_blocks : (h digest : ℕ) (blocks : List (List ℕ)) → h < 2 ^ 128 → length blocks ≡ 16
+    → let numbers = map of_big_endian blocks in
+      weighted h (set numbers 0 (bit_xor (at numbers 0) digest)) ≡ foldl (after_block h) digest blocks
+all_blocks _ _ [] _ long = absurd (omega only long)
+all_blocks h digest (block ∷ blocks) below _ =
+    ap (λ first. weighted h (first ∷ map of_big_endian blocks)) (bit_xor_comm (of_big_endian block) digest)
+    ∙ sym (at_once h digest below (of_big_endian block) (map of_big_endian blocks))
+    ∙ as_numbers h digest (block ∷ blocks)
+
+pub powers-impl-Powers-absorb-returns : needs.powers-impl-Powers-absorb-returns-goal
+powers-impl-Powers-absorb-returns known =
+    let self = known.fields_of-self in
+    let subkey = self.subkey in
+    let digest = known.args.digest in
+    let blocks = known.args.blocks.now in
+    let powers = known.invariant_of-self.are_powers in
+    let read_numbers = known.from_fn-numbers.result in
+    let numbers = set read_numbers 0 (bit_xor known.element-numbers.value digest) in
+    let long : length numbers ≡ 16 = length-set read_numbers 0 _ ∙ known.from_fn-numbers.range-length in
+    let halves = known.halves-low.ensures.value in
+    let x : Grid = λ row i. at numbers (4 * row + i) in
+    let y : Grid = λ row i. power subkey (15 - (4 * row + i)) in
+    let lower = known.sum_products-lower.result in
+    let higher = known.sum_products-higher.result in
+    let cross = known.cross.result in
+    let are_read : read_numbers ≡ map of_big_endian blocks =
+          made {gives = (powers-impl-Powers-absorb-closure-1-FnMut-members {𝓁} (record { })).post}
+            {closure = record { blocks = record { now = blocks } }} {items = indices 0 16} known.from_fn-numbers.ensures.value (λ index. of_big_endian (get_or blocks index []))
+            (λ index result next gave. grind (with_elements, gave))
+          ∙ indexed of_big_endian [] blocks 16 known.ranges.blocks-length in
+    let first : known.element-numbers.value ≡ at read_numbers 0 = sym (read read_numbers 0 known.element-numbers.is) in
+    let total : bit_xor higher known.shr.result * 2 ^ 128 + bit_xor lower known.shl.result ≡ on_grid 128 x y =
+          ap₂ (λ one two. bit_xor higher one * 2 ^ 128 + bit_xor lower two) known.shr.ensures.value.1
+            known.shl.ensures.value.1
+          ∙ spread lower higher cross known.sum_products-lower.range
+          ∙ three_sums 64 x y known.halves-low.result.0 known.halves-low.result.1 known.sums-middle.result self.low
+              self.high self.middle
+              (λ row i few inside. (halves row i few inside).0) (λ row i few inside. (halves row i few inside).1)
+              known.sums-middle.ensures.value
+              (λ row i few inside. (powers row i few inside).0) (λ row i few inside. (powers row i few inside).1)
+              (λ row i few inside. (powers row i few inside).2)
+              known.sum_products-lower.ensures.value known.sum_products-higher.ensures.value
+              known.sum_products.ensures.value known.cross.is in
+    known.reduce.ensures.value
+    ∙ ap reduced total
+    ∙ sixteen_blocks subkey numbers known.ranges-fields_of-self.self-subkey long
+    ∙ ap (λ it. weighted subkey (set read_numbers 0 (bit_xor it digest))) first
+    ∙ ap (λ numbers. weighted subkey (set numbers 0 (bit_xor (at numbers 0) digest))) are_read
+    ∙ all_blocks subkey digest blocks known.ranges-fields_of-self.self-subkey known.ranges.blocks-length
+    ∙ ap (λ key. foldl (after_block key) digest blocks) (sym self.is)

@@ -1,12 +1,27 @@
 load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
+# Which AES-256-GCM it has: the proved one. With --define=rattle_crypto_aes=instructions it is //native/gcm, whose C
+# is trusted to meet its contract; a binary then needs `cc_deps = []`.
+config_setting(
+    name = "aes_instructions",
+    define_values = {"rattle_crypto_aes": "instructions"},
+)
+
+alias(
+    name = "core",
+    actual = select({
+        ":aes_instructions": "//native/core:rattle_crypto_core",
+        "//conditions:default": "//proved/core:rattle_crypto_core",
+    }),
+)
+
 # The names of the usual crates, over the proved cores in proved/. It isn't proved itself.
 rattle_library(
     name = "rattle_crypto",
     proved = False,
     visibility = ["//visibility:public"],
     deps = [
-        "//proved/core:rattle_crypto_core",
+        ":core",
         "@rattle//library/std",
     ],
 )
@@ -16,4 +31,13 @@ rattle_test(
     name = "rattle_crypto_test",
     crate = ":rattle_crypto",
     proved = False,
+)
+
+# The same tests with AES instructions: bazel test --define=rattle_crypto_aes=instructions //:rattle_crypto_instructions_test
+rattle_test(
+    name = "rattle_crypto_instructions_test",
+    cc_deps = [],
+    crate = ":rattle_crypto",
+    proved = False,
+    tags = ["manual"],
 )

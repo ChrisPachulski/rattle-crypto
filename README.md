@@ -12,7 +12,7 @@ SHA-256, HMAC, HKDF, BLAKE2s, AES-256-GCM, base64, RS256 verification and the te
 
 **It has had no security audit, how long it takes isn't proved, and keys aren't wiped from memory.**
 
-**AES-256-GCM is slow when Rattle builds it**, about 10 times slower than the `aes-gcm` crate on 64 KiB, since the proved code uses no AES
+**AES-256-GCM is slow when Rattle builds it**, about 7 times slower than the `aes-gcm` crate on 64 KiB, since the proved code uses no AES
 instructions. Cargo's build uses them and is faster than the crate there, but that code is **tested, not proved**.
 
 | Module | Replaces, and was compared with |
@@ -56,7 +56,21 @@ of Rattle whose compiler is built. Bazel reads overrides only from the module th
 With cargo: `rattle_crypto = { git = "https://github.com/ChrisPachulski/rattle-crypto" }`. What cargo builds isn't proved, only
 tested: see [Proof status](#proof-status).
 
-There is no C and no assembly in it. Cargo's build has `unsafe` code that calls the processor's instructions, in two files of `twin/`.
+Neither build has C or assembly in it unless you ask for it. Cargo's build has `unsafe` code that calls the processor's instructions, in two
+files of `twin/`.
+
+### AES instructions in Rattle's build
+
+Off by default, since this part isn't proved. To switch it on, put this in your `.bazelrc`, and `cc_deps = []` into each
+`rattle_binary` and `rattle_test` above this library:
+
+```
+build --define=rattle_crypto_aes=instructions
+```
+
+AES-256-GCM then runs C code on processors that have AES, PCLMULQDQ and AVX, and the proved code on others. **You then trust that
+`native/gcm/c/gcm.c`, its compiler and the link do what the two contracts in `native/gcm/src/lib.rt` say**: that it seals and opens as the
+definition of AES-256-GCM does, or leaves the text alone and says that it can't. What is built on those contracts is proved from them.
 
 ## How it works
 
@@ -101,6 +115,7 @@ bazel run //bench:bench_crypto   # also: cd bench && cargo run --release
 | Code with processor instructions, rustc | 5 of 5 |
 | Oracle, rustc, `--release` | 42 of 42 |
 | Wycheproof and NIST vectors, rustc | 6 of 6 |
+| The C of `native/gcm` by itself, with both sets of vectors | 6 of 6 |
 
 Some of what the oracle compares: 2.8 million base64 texts, 61,329 AES-256-GCM cases, each with AES instructions and without, 61,685
 of hashes, MACs and key derivation, 859,257 ULIDs and UUIDs, about 298,000 RS256 cases, and the 6,202 PKCS #1 v1.5 vectors of
@@ -121,16 +136,19 @@ rough; the comparisons are from within the rounds. [bench/RESULTS.md](bench/RESU
 |---|---|---|---|
 | SHA-256 of 1 MiB | 3,121 | 3,955 | 4,265 |
 | HMAC-SHA-256 of about 80 bytes | 0.99 | 1.25 | 1.33 |
-| AES-256-GCM, encrypt 64 KiB | 319 | 23 | 31 |
-| AES-256-GCM, encrypt 256 bytes | 2.3 | 0.21 | 0.30 |
+| AES-256-GCM, encrypt 64 KiB | 215 * | 23 | 31 |
+| AES-256-GCM, encrypt 256 bytes | 1.6 * | 0.21 | 0.30 |
 | base64, encode 1 MiB | 283 | 206 | 581 |
 | base64, decode 1 MiB | 513 | 748 | 618 |
 | RS256, verify with 2048 bits | 36 | 43 | 19 |
 
+\* Measured by itself, after a faster GHASH was added; the rest of the table is from before it. With the
+[switch for AES instructions](#aes-instructions-in-rattles-build) it was 23 and 0.29, which is trusted C and not proved.
+
 Built by Rattle, it was faster than the crates in all 11 rounds on SHA-256, HMAC and both directions of base64. Cargo's build was faster in
 at least 10 rounds on SHA-256, HMAC, AES-256-GCM with 64 KiB and encoding base64. With 256 bytes it won 9, which we don't count as faster.
 
-On processors without AES, PCLMULQDQ and AVX, cargo's build runs the copy of the proved AES-256-GCM, which took 785 microseconds for 64 KiB.
+On processors without AES, PCLMULQDQ and AVX, cargo's build runs the copy of the proved AES-256-GCM, which takes about 880 microseconds for 64 KiB.
 
 ## Proof status
 
@@ -185,8 +203,8 @@ MIT: see [LICENSE](LICENSE), except for what `proved/` and `twin/` took from pro
 names every source, with its commit and licence:
 
 - AES-256-GCM, with its definition and proofs, and a part of BLAKE2s are from
-  [rattlebell/fundamentals](https://github.com/rattlebell/fundamentals) (Apache-2.0). The AES that encrypts sixteen blocks at a time
-  was added here.
+  [rattlebell/fundamentals](https://github.com/rattlebell/fundamentals) (Apache-2.0). The AES and the GHASH
+  that take sixteen blocks at a time were added here.
 - The definition of SHA-256 and a part of its proofs, and the starts of HKDF's and base64's definitions, are by Mike Kelly (MIT); that
   of SHA-256 goes back to HACL* (Apache-2.0).
 - The names and behaviour follow crates by the RustCrypto developers and others.

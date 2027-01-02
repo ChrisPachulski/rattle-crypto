@@ -1,4 +1,4 @@
--- Changed for rattle-crypto, 2026-12-31: the package is named crypto_aead here. 2027-01-01: for key stream in vectors.
+-- Changed for rattle-crypto, 2026-12-31: the package is named crypto_aead here. 2027-01-01: for key stream in vectors, and sixteen blocks of GHASH to one reduction.
 
 -- What each loop keeps, one file for each module of `src/`.
 from RattleGenerated.Prelude use ThisTarget
@@ -8,6 +8,7 @@ pub mod ChaCha20
 pub mod Construction
 pub mod Gcm
 pub mod Ghash
+pub mod Powers
 
 pub from Rattle.crypto_aead.crate.invariants.Aes {𝓁} use
     aes-impl-Aes-KEY_LEN-ROUND_KEYS-encrypt, aes-impl-Aes-KEY_LEN-ROUND_KEYS-encrypt_wide,
@@ -17,4 +18,6 @@ pub from Rattle.crypto_aead.crate.invariants.Construction {𝓁} use
     construction-Authenticator-absorb_padded, construction-Construction-apply_key_stream, construction-xor_block
 pub from Rattle.crypto_aead.crate.invariants.Gcm {𝓁} use
     gcm-impl-Construction-for-Gcm-KEY_LEN-ROUND_KEYS-apply_key_stream
-pub from Rattle.crypto_aead.crate.invariants.Ghash {𝓁} use ghash-impl-Factor-times
+pub from Rattle.crypto_aead.crate.invariants.Ghash {𝓁} use
+    ghash-impl-Factor-times, ghash-impl-Ghash-absorb_groups, ghash-impl-Ghash-absorb_shared
+pub from Rattle.crypto_aead.crate.invariants.Powers {𝓁} use powers-impl-Powers-new

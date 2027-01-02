@@ -1,5 +1,5 @@
 // Made by tools/make_twin.py from proved/aead/src/gcm.rt: change that file, not this one.
-// Changed for rattle-crypto, 2026-12-31: the package is named crypto_aead here. 2027-01-01: sixteen blocks of key stream at once.
+// Changed for rattle-crypto, 2026-12-31: the package is named crypto_aead here. 2027-01-01: sixteen blocks of key stream at once, and sixteen blocks of GHASH to one reduction.
 
 //! AES in Galois/Counter Mode, NIST SP 800-38D, over both key sizes, for nonces of 96 bits and tags of 128.
 
@@ -7,6 +7,7 @@ use crate::aead::aead::{NONCE_LEN, TAG_LEN};
 use crate::aead::aes::Aes;
 use crate::aead::construction::{xor_block, Authenticator, Construction, BATCH_BLOCKS, BATCH_LEN, BLOCK_LEN};
 use crate::aead::ghash::Ghash;
+use crate::aead::powers::Powers;
 use crate::aead::words::{join_words, read_words};
 
 /// The blocks of key stream made at once for a longer message.
@@ -33,12 +34,14 @@ pub struct Gcm<const KEY_LEN: usize, const ROUND_KEYS: usize> {
     cipher: Aes<KEY_LEN, ROUND_KEYS>,
     /// GHASH under the hash subkey of the cipher, before its first block.
     ghash: Ghash,
+    /// The powers of that subkey.
+    powers: Powers,
 }
 
 impl<const KEY_LEN: usize, const ROUND_KEYS: usize> Clone for Gcm<KEY_LEN, ROUND_KEYS> {
 
     fn clone(&self) -> Self {
-        Gcm { cipher: self.cipher.clone(), ghash: self.ghash.clone() }
+        Gcm { cipher: self.cipher.clone(), ghash: self.ghash.clone(), powers: self.powers.clone() }
     }
 }
 
@@ -47,7 +50,9 @@ impl<const KEY_LEN: usize, const ROUND_KEYS: usize> Gcm<KEY_LEN, ROUND_KEYS> {
     {
         let cipher = Aes::new(key);
         let subkey = cipher.encrypt(&[0; BATCH_BLOCKS])[0].swap_bytes();
-        Gcm { cipher, ghash: Ghash::new(subkey) }
+        let ghash = Ghash::new(subkey);
+        let powers = Powers::new(&ghash, subkey);
+        Gcm { cipher, ghash, powers }
     }
 
     /// The encrypted counter blocks of `nonce` from `counter` on: the nonce, and then the counter in big-endian
@@ -112,7 +117,9 @@ impl<const KEY_LEN: usize, const ROUND_KEYS: usize> Construction for Gcm<KEY_LEN
     fn tag(&self, nonce: &[u8; NONCE_LEN], associated_data: &[u8], ciphertext: &[u8]) -> [u8; TAG_LEN] {
         let mut ghash = self.ghash.clone();
         let lengths = (associated_data.len() as u128 * 8) << 64 | ciphertext.len() as u128 * 8;
-        ghash.absorb_message(associated_data, ciphertext, &lengths.to_be_bytes());
+        ghash.absorb_shared(&self.powers, associated_data);
+        ghash.absorb_shared(&self.powers, ciphertext);
+        ghash.absorb(&lengths.to_be_bytes());
         let mask = self.encrypt_counters(nonce, 1)[0].swap_bytes();
         (ghash.finish() ^ mask).to_be_bytes()
     }

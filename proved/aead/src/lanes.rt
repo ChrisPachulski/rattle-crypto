@@ -77,6 +77,15 @@ pub(crate) fn down(a: Row, by: u64) -> Row
     a >> Row::splat(by)
 }
 
+/// The products of the lower halves of the words.
+#[inline(always)]
+pub(crate) fn multiply(a: Row, b: Row) -> Row
+    ensures { (i : ℕ) → i < 4 → specs.at result i ≡ (specs.at a i % 2 ^ 32) * (specs.at b i % 2 ^ 32) }
+{
+    let low = Row::splat(0xffff_ffff);
+    (a & low) * (b & low)
+}
+
 /// Each word turned right by 16 bits.
 #[inline(always)]
 pub(crate) fn turn16(a: Row) -> Row

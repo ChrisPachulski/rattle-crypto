@@ -7,8 +7,9 @@ from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*
 use Rattle.crypto_aead.crate.needs {𝓁} as needs
 from Rattle.core.specs.Numbers.Bits use rotate_right
 from Rattle.crypto_aead.specs.Bytes use at
-from native.Bits use mul-two-pow-bit_or
+from native.Bits use bit_and-two-pow-sub-one, mul-two-pow-bit_or
 from native.List use get_or-map_of_lt, length, replicate
+from native.Nat use mod-eq_of_lt, mul-le-mul_left
 from std.List use List, [], zip_with, ◌∷◌
 from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
 
@@ -30,6 +31,26 @@ unfolding replicate
 same_in_all _ zero _ inside = absurd (omega only inside)
 same_in_all _ (suc _) zero _ = refl
 same_in_all x (suc count) (suc i) inside = same_in_all x count i (omega only inside)
+
+pub lanes-multiply-returns : needs.lanes-multiply-returns-goal
+lanes-multiply-returns known i inside =
+    let low_of : (a masked : List ℕ) → length a ≡ 4 → masked ≡ zip_with bit_and a known.splat-low.result
+            → at masked i ≡ at a i % 2 ^ 32 =
+          λ a masked long is.
+            four bit_and a known.splat-low.result masked long known.splat-low.range-length is i inside
+            ∙ ap (bit_and (at a i))
+                (ap (λ list. at list i) known.splat-low.ensures.value ∙ same_in_all 0xffffffff 4 i inside)
+            ∙ bit_and-two-pow-sub-one 32 (at a i) in
+    let left = low_of known.args.a known.bitand.result known.ranges.a-length known.bitand.ensures.value in
+    let right = low_of known.args.b known.bitand-2.result known.ranges.b-length known.bitand-2.ensures.value in
+    four (λ x y. x * y % 2 ^ 64) known.bitand.result known.bitand-2.result _ known.bitand.range-length
+      known.bitand-2.range-length known.mul.ensures.value i inside
+    ∙ ap₂ (λ x y. x * y % 2 ^ 64) left right
+    ∙ mod-eq_of_lt (mul-lt (at known.args.a i) (at known.args.b i))
+  where
+    mul-lt : (x y : ℕ) → (x % 2 ^ 32) * (y % 2 ^ 32) < 2 ^ 64
+    mul-lt x y =
+        let most = mul-le-mul_left {m = y % 2 ^ 32} {n = 2 ^ 32} (x % 2 ^ 32) (omega only) in omega only most
 
 pub lanes-all-returns : needs.lanes-all-returns-goal
 lanes-all-returns known i inside =
