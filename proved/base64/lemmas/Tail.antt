@@ -1,0 +1,77 @@
+-- The last three or four characters of a text, where all of them are symbols.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, length-take, take-append_of_le, take_of_length-le
+from std.Path use ap, subst, ◌∙◌
+from std.Path use sym as flip
+from Rattle.crypto_base64.types use Padding
+from Rattle.crypto_base64.specs.Rfc4648 use and_then, decode_from, end3, padded, val
+from Rattle.crypto_base64.specs.Words use body, ends, join, of_le, three, wrongs_raw
+from Rattle.crypto_base64.specs.Lemmas.Ends use After, last-four, last-three
+from Rattle.crypto_base64.specs.Lemmas.Groups use bytes-of, bytes_at, join-inv
+
+clash : {A : Type 0} {B : Type 0} (x : B) → Path (Option B) None (Some x) → A
+clash x h = absurd (cc h)
+
+-- Four values that make a group.
+three-inv : (o0 o1 o2 o3 : Option ℕ) (x : List ℕ) → three o0 o1 o2 o3 ≡ Some x
+    → (v0 : ℕ) × (v1 : ℕ) × (v2 : ℕ) × (v3 : ℕ) × (o0 ≡ Some v0) × (o1 ≡ Some v1) × (o2 ≡ Some v2) × (o3 ≡ Some v3)
+      × ([ v0 * 4 + v1 / 16, v1 % 16 * 16 + v2 / 4, v2 % 4 * 64 + v3 ] ≡ x)
+three-inv (Some v0) (Some v1) (Some v2) (Some v3) x h = (v0, v1, v2, v3, refl, refl, refl, refl, cc h)
+three-inv (Some v0) (Some v1) (Some v2) None x h = clash x h
+three-inv (Some v0) (Some v1) None o3 x h = clash x h
+three-inv (Some v0) None o2 o3 x h = clash x h
+three-inv None o1 o2 o3 x h = clash x h
+
+-- What `group_at_once` computes.
+pub group-of : (url : Bool) (c0 c1 c2 c3 : ℕ) → c0 < 256 → c1 < 256 → c2 < 256 → c3 < 256
+    → wrongs_raw (ends url) (of_le [ c0, c1, c2, c3, 65, 65, 65, 65 ]) ≡ 0
+    → three (val url c0) (val url c1) (val url c2) (val url c3)
+      ≡ Some (take 3 (bytes_at url (of_le [ c0, c1, c2, c3, 65, 65, 65, 65 ])))
+group-of url c0 c1 c2 c3 h0 h1 h2 h3 z =
+    let whole = bytes_at url (of_le [ c0, c1, c2, c3, 65, 65, 65, 65 ]) in
+    let b = bytes-of url c0 c1 c2 c3 65 65 65 65 h0 h1 h2 h3 omega omega omega omega z in
+    let i = join-inv (three (val url c0) (val url c1) (val url c2) (val url c3)) (body url [ 65, 65, 65, 65 ]) whole b in
+    let v = three-inv _ _ _ _ i.0 i.2 in
+    let long : length i.0 ≡ 3 = ap length (flip v.8) in
+    i.2 ∙ ap Some (flip (ap (take 3) i.4 ∙ (take-append_of_le 3 i.0 i.1 (omega long) ∙ take_of_length-le i.0 {i = 3} (omega long))))
+
+val-a : (url : Bool) → val url 65 ≡ Some 0
+val-a true = refl
+val-a false = refl
+
+val-pad : (url : Bool) → None ≡ val url 61
+val-pad true = refl
+val-pad false = refl
+
+not-padding : (url : Bool) (c v : ℕ) → val url c ≡ Some v → c ≢ 61
+not-padding url c v h p = clash v (val-pad url ∙ (ap (val url) (flip p) ∙ h))
+
+pub four-symbols : (url : Bool) (mode : Padding) (n : ℕ) (out : List ℕ) (c0 c1 c2 c3 : ℕ) (x : List ℕ)
+    → three (val url c0) (val url c1) (val url c2) (val url c3) ≡ Some x
+    → Ok (out ++ x) ≡ After url mode n out [ c0, c1, c2, c3 ]
+four-symbols url mode n out c0 c1 c2 c3 x h =
+    let v = three-inv _ _ _ _ x h in
+    ap (λ t. Ok (out ++ t)) (flip v.8)
+      ∙ last-four url mode n out c0 c1 c2 c3 v.0 v.1 v.2 v.3 v.4 v.5 (not-padding url c2 v.2 v.6) v.6 (not-padding url c3 v.3 v.7) v.7
+
+-- With `A`, whose value is 0, for the fourth.
+pub three-symbols : (url : Bool) (mode : Padding) (n : ℕ) (out : List ℕ) (c0 c1 c2 : ℕ) (x : List ℕ)
+    → three (val url c0) (val url c1) (val url c2) (val url 65) ≡ Some x → get_or x 2 0 ≡ 0 → padded mode 3 0 ≡ true
+    → Ok (out ++ take 2 x) ≡ After url mode n out [ c0, c1, c2 ]
+three-symbols url mode n out c0 c1 c2 x h low accepted =
+    let v = three-inv _ _ _ _ x h in
+    let third : v.2 % 4 * 64 + v.3 ≡ 0 = ap (λ l. get_or l 2 0) v.8 ∙ low in
+    let unused : eqb (v.2 % 4) 0 ≡ true = (let e : v.2 % 4 ≡ 0 = omega third in rw e refl) in
+    ap (λ t. Ok (out ++ take 2 t)) (flip v.8)
+      ∙ (rw (accepted, unused) refl
+      ∙ last-three url mode n out c0 c1 c2 v.0 v.1 v.2 v.4 v.5 (not-padding url c2 v.2 v.6) v.6)
+
+pub get_or-of : (l : List ℕ) (i x : ℕ) → get_elem? l i ≡ Some x → get_or l i 0 ≡ x
+get_or-of [] i x h = clash x h
+get_or-of (a ∷ l) zero x h = cc h
+get_or-of (a ∷ l) (suc i) x h = get_or-of l i x h

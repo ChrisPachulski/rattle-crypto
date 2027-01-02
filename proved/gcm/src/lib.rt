@@ -49,6 +49,13 @@ impl Aes256Gcm {
         Aes256Gcm { state: crypto_aead::Aes256Gcm::new(key) }
     }
 
+    /// As `new`. The copy for cargo has another cipher in `new`, and never in this one.
+    pub fn portable(key: &[u8; 32]) -> Aes256Gcm
+        ensures { result ≡ key.now }
+    {
+        Aes256Gcm::new(key)
+    }
+
     /// Encrypts `text` in place and gives the tag, or gives `None` and leaves `text` alone if it
     /// is longer than 2^36 - 32 bytes or `aad` than 2^61 - 1. Never use an `iv` twice with a key.
     pub fn seal_in_place(&self, iv: &[u8; 12], aad: &[u8], text: &mut [u8]) -> Option<[u8; 16]>

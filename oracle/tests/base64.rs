@@ -207,3 +207,34 @@ fn long_texts() {
         seed,
     );
 }
+
+/// With the processor's instructions, if it has them, and without, at every offset from a multiple of 32.
+#[test]
+fn both_ways_of_encoding() {
+    use rattle_crypto_core::base64::{encode, encode_portable};
+    let seed = 0xb64_0006;
+    let mut rng = Prng::new(seed);
+    let mut cases = 0;
+    for len in 0..=300 {
+        for offset in 0..32 {
+            let buffer = rng.bytes(len + 64);
+            let start = buffer.as_ptr().align_offset(32) + offset;
+            let data = &buffer[start..start + len];
+            for (url, pad, real) in [
+                (false, true, real::STANDARD),
+                (false, false, real::STANDARD_NO_PAD),
+                (true, true, real::URL_SAFE),
+                (true, false, real::URL_SAFE_NO_PAD),
+            ] {
+                let want = ["x.", &base64::Engine::encode(&real, data)].concat();
+                let (mut new, mut portable) = (b"x.".to_vec(), b"x.".to_vec());
+                encode(url, pad, data, &mut new);
+                encode_portable(url, pad, data, &mut portable);
+                assert_eq!(new, want.as_bytes(), "{len} bytes at {offset}");
+                assert_eq!(portable, want.as_bytes(), "{len} bytes at {offset}, portable");
+                cases += 2;
+            }
+        }
+    }
+    compared("base64, encoded both ways at every offset", cases, seed);
+}

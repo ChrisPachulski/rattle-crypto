@@ -14,16 +14,24 @@ use rattle_crypto::hmac::{Hmac, Mac};
 use rattle_crypto::sha2::{Digest, Sha256};
 use wycheproof::TestResult;
 
+/// With the processor's instructions for AES, if it has them, and without.
+fn ciphers(key: &[u8]) -> [Aes256Gcm; 2] {
+    [Aes256Gcm::new_from_slice(key).unwrap(), Aes256Gcm::portable(key.try_into().unwrap())]
+}
+
 fn seal(key: &[u8], iv: &[u8], aad: &[u8], msg: &[u8]) -> Vec<u8> {
-    let cipher = Aes256Gcm::new_from_slice(key).unwrap();
-    cipher.encrypt(&Nonce::try_from(iv).unwrap(), Payload { msg, aad }).unwrap()
+    let nonce = Nonce::try_from(iv).unwrap();
+    let [new, portable] = ciphers(key).map(|cipher| cipher.encrypt(&nonce, Payload { msg, aad }).unwrap());
+    assert_eq!(new, portable);
+    new
 }
 
 fn open(key: &[u8], iv: &[u8], aad: &[u8], text: &[u8], tag: &[u8]) -> Option<Vec<u8>> {
-    let cipher = Aes256Gcm::new_from_slice(key).unwrap();
     let sealed = [text, tag].concat();
-    let payload = Payload { msg: &sealed, aad };
-    cipher.decrypt(&Nonce::try_from(iv).unwrap(), payload).ok()
+    let nonce = Nonce::try_from(iv).unwrap();
+    let [new, portable] = ciphers(key).map(|cipher| cipher.decrypt(&nonce, Payload { msg: &sealed, aad }).ok());
+    assert_eq!(new, portable);
+    new
 }
 
 fn hmac(key: &[u8], data: &[u8]) -> Vec<u8> {

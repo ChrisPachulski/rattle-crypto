@@ -116,9 +116,9 @@ decode-returns-in-Err-clause-exact known =
 pub decode-returns-clause-exact {𝓁} : needs.decode-returns-clause-exact-goal {𝓁}
 decode-returns-clause-exact known =
     let a = known.args in
-    exact-of a.url a.mode a.input.now known.decode_last.result
-      (no-stray a.url a.mode a.input.now known.decode_last.result (sym known.stray_last.ensures.value ∙ known.in-None.is)
-        (known.decode_last.ensures.value ∙ sym known.groups.invariant.1))
+    exact-of a.url a.mode a.input.now known.decode_end.result
+      (no-stray a.url a.mode a.input.now known.decode_end.result (sym known.stray_last.ensures.value ∙ known.in-None.is)
+        (known.decode_end.ensures.value ∙ sym known.groups.invariant.1))
 
 pub stray_last-returns-then-n-ne1 {𝓁} : needs.stray_last-returns-then-n-ne1-goal {𝓁}
 stray_last-returns-then-n-ne1 known =

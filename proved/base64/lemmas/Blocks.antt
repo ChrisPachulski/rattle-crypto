@@ -1,0 +1,228 @@
+-- Twelve bytes at a time in the lanes of a vector: each step of src/vectors.rt, lane by lane.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.Bits use bit_and-mod-two-pow, bit_and-zero, bit_laws, bit_or-eq-add, bit_and_comm, bit_and-eq-zero
+from native.Bool use of_all_below
+from native.List use get_or, drop-drop, get_or-drop, get_or-replicate, length-drop, length-replicate, length-take, replicate, take-append-drop, take-take,
+    take_of_length-le
+from std.List use append-nil, append_assoc, map, zip_with
+from std.Path use ap, subst, ◌∙◌
+from std.Path use sym as flip
+from Rattle.crypto_base64.specs.Rfc4648 use Bytes, encode, quad, sym
+from Rattle.crypto_base64.specs.Words use little_endian
+from Rattle.crypto_base64.specs.Vectors use at, class_of, four, moved, steps
+from Rattle.crypto_base64.specs.Lemmas.Gaps use high-low, low-high
+from Rattle.crypto_base64.specs.Lemmas.Steps use encode-step
+from Rattle.crypto_base64.specs.Lemmas.Turns use at-most, part-of, stored
+
+-- ---- Lanes
+
+pub zipped : {A : Type 0} (f : ℕ → ℕ → A) (xs ys : List ℕ) (i : ℕ) (x : A) → i < length xs → i < length ys
+    → get_or (zip_with f xs ys) i x ≡ f (at xs i) (at ys i)
+unfolding zip_with
+zipped f [] ys i x h k = absurd omega
+zipped f (a ∷ xs) [] i x h k = absurd omega
+zipped f (a ∷ xs) (b ∷ ys) zero x h k = refl
+zipped f (a ∷ xs) (b ∷ ys) (suc i) x h k = zipped f xs ys i x omega omega
+
+pub mapped : (f : ℕ → ℕ) (xs : List ℕ) (i : ℕ) → i < length xs → at (map f xs) i ≡ f (at xs i)
+mapped f [] i h = absurd omega
+mapped f (a ∷ xs) zero h = refl
+mapped f (a ∷ xs) (suc i) h = mapped f xs i omega
+
+-- A lane of an operation with the same number in every lane.
+pub by : (n : ℕ) (f : ℕ → ℕ → ℕ) (k : ℕ) (xs ks ys : List ℕ) (i : ℕ) → i < n → length xs ≡ n
+    → ks ≡ replicate n k → ys ≡ zip_with f xs ks → at ys i ≡ f (at xs i) k
+by n f k xs ks ys i h long pk p =
+    let lk : length (replicate n k) ≡ n = grind (length-replicate) in
+    ap (λ l. at l i) (p ∙ ap (zip_with f xs) pk)
+      ∙ (zipped f xs (replicate n k) i 0 omega omega ∙ ap (f (at xs i)) (get_or-replicate k 0 n h))
+
+pub two : (n : ℕ) (f : ℕ → ℕ → ℕ) (xs zs ys : List ℕ) (i : ℕ) → i < n → length xs ≡ n → length zs ≡ n
+    → ys ≡ zip_with f xs zs → at ys i ≡ f (at xs i) (at zs i)
+two n f xs zs ys i h lx lz p = ap (λ l. at l i) p ∙ zipped f xs zs i 0 omega omega
+
+-- ---- Three bytes to four values
+
+-- The bytes that the first swizzle puts in lane i.
+pub picked : (t order bytes : List ℕ) (i : ℕ) → i < 4 → length t ≡ 16
+    → order ≡ [ 2, 1, 0, 255, 5, 4, 3, 255, 8, 7, 6, 255, 11, 10, 9, 255 ]
+    → bytes ≡ map (λ index. get_or t index 0) order
+    → take 4 (drop (4 * i) bytes) ≡ [ at t (3 * i + 2), at t (3 * i + 1), at t (3 * i), 0 ]
+picked t order bytes i h long po pb =
+    let p = pb ∙ ap (map (λ index. get_or t index 0)) po in
+    let past : get_or t 255 0 ≡ 0 = get_or-past t 255 omega in
+    ap (λ l. take 4 (drop (4 * i) l)) p ∙ lane i h past
+  where
+    get_or-past : (l : List ℕ) (k : ℕ) → length l ≤ k → get_or l k 0 ≡ 0
+    get_or-past [] k q = refl
+    get_or-past (x ∷ l) zero q = absurd omega
+    get_or-past (x ∷ l) (suc k) q = get_or-past l k omega
+    lane : (i : ℕ) → i < 4 → get_or t 255 0 ≡ 0
+        → take 4 (drop (4 * i) (map (λ index. get_or t index 0) [ 2, 1, 0, 255, 5, 4, 3, 255, 8, 7, 6, 255, 11, 10, 9, 255 ]))
+          ≡ [ at t (3 * i + 2), at t (3 * i + 1), at t (3 * i), 0 ]
+    lane zero q z = λ j. [ at t 2, at t 1, at t 0, z j ]
+    lane (suc zero) q z = λ j. [ at t 5, at t 4, at t 3, z j ]
+    lane (suc (suc zero)) q z = λ j. [ at t 8, at t 7, at t 6, z j ]
+    lane (suc (suc (suc zero))) q z = λ j. [ at t 11, at t 10, at t 9, z j ]
+    lane (suc (suc (suc (suc k)))) q z = absurd omega
+
+-- The number in a lane, from its bytes.
+pub word-of : (a b c w : ℕ) → w < 2 ^ 32 → [ c, b, a, 0 ] ≡ little_endian 4 w → w ≡ a * 2 ^ 16 + b * 2 ^ 8 + c
+word-of a b c w h p =
+    let p0 : c ≡ w % 256 = ap (λ l. at l 0) p in
+    let p1 : b ≡ w / 256 % 256 = ap (λ l. at l 1) p in
+    let p2 : a ≡ w / 256 / 256 % 256 = ap (λ l. at l 2) p in
+    let p3 : 0 ≡ w / 256 / 256 / 256 % 256 = ap (λ l. at l 3) p in
+    omega (h, p0, p1, p2, p3)
+
+-- What the shifts and masks make of it.
+abbrev pub split_word : ℕ → ℕ
+split_word w =
+    bit_or (bit_or (bit_or (w / 2 ^ 18) (bit_and (w / 2 ^ 4) 0x00003f00)) (bit_and (w * 2 ^ 10 % 2 ^ 32) 0x003f0000))
+      (bit_and (w * 2 ^ 24 % 2 ^ 32) 0x3f000000)
+
+pub split-is : (a b c : ℕ) → a < 256 → b < 256 → c < 256
+    → split_word (a * 2 ^ 16 + b * 2 ^ 8 + c)
+      ≡ a / 4 + 2 ^ 8 * (a % 4 * 16 + b / 16) + 2 ^ 16 * (b % 16 * 4 + c / 64) + 2 ^ 24 * (c % 64)
+split-is a b c ha hb hc =
+    let w = a * 2 ^ 16 + b * 2 ^ 8 + c in
+    let v0 = a / 4 in
+    let v1 = a % 4 * 16 + b / 16 in
+    let v2 = b % 16 * 4 + c / 64 in
+    let v3 = c % 64 in
+    let p0 : w / 2 ^ 18 ≡ v0 = omega in
+    let p1 : bit_and (w / 2 ^ 4) 0x00003f00 ≡ 2 ^ 8 * v1 = grind bit_laws in
+    let p2 : bit_and (w * 2 ^ 10 % 2 ^ 32) 0x003f0000 ≡ 2 ^ 16 * v2 = grind bit_laws in
+    let p3 : bit_and (w * 2 ^ 24 % 2 ^ 32) 0x3f000000 ≡ 2 ^ 24 * v3 = grind bit_laws in
+    let s1 : bit_or (w / 2 ^ 18) (bit_and (w / 2 ^ 4) 0x00003f00) ≡ v0 + 2 ^ 8 * v1 =
+          (λ i. bit_or (p0 i) (p1 i)) ∙ low-high 8 v0 (2 ^ 8 * v1) omega omega in
+    let s2 : bit_or (bit_or (w / 2 ^ 18) (bit_and (w / 2 ^ 4) 0x00003f00)) (bit_and (w * 2 ^ 10 % 2 ^ 32) 0x003f0000)
+          ≡ v0 + 2 ^ 8 * v1 + 2 ^ 16 * v2 =
+          (λ i. bit_or (s1 i) (p2 i)) ∙ low-high 16 (v0 + 2 ^ 8 * v1) (2 ^ 16 * v2) omega omega in
+    (λ i. bit_or (s2 i) (p3 i)) ∙ low-high 24 (v0 + 2 ^ 8 * v1 + 2 ^ 16 * v2) (2 ^ 24 * v3) omega omega
+
+pub values-of : (v0 v1 v2 v3 : ℕ) → v0 < 64 → v1 < 64 → v2 < 64 → v3 < 64
+    → little_endian 4 (v0 + 2 ^ 8 * v1 + 2 ^ 16 * v2 + 2 ^ 24 * v3) ≡ [ v0, v1, v2, v3 ]
+values-of v0 v1 v2 v3 h0 h1 h2 h3 =
+    let x = v0 + 2 ^ 8 * v1 + 2 ^ 16 * v2 + 2 ^ 24 * v3 in
+    let p0 : x % 256 ≡ v0 = omega in
+    let p1 : x / 256 % 256 ≡ v1 = omega in
+    let p2 : x / 256 / 256 % 256 ≡ v2 = omega in
+    let p3 : x / 256 / 256 / 256 % 256 ≡ v3 = omega in
+    λ i. [ p0 i, p1 i, p2 i, p3 i ]
+
+pub split-lane : (a b c w r : ℕ) (bytes : List ℕ) → a < 256 → b < 256 → c < 256 → w < 2 ^ 32
+    → [ c, b, a, 0 ] ≡ little_endian 4 w → r ≡ split_word w → bytes ≡ little_endian 4 r → bytes ≡ four a b c
+split-lane a b c w r bytes ha hb hc hw pw pr pb =
+    pb ∙ (ap (little_endian 4) (pr ∙ (ap split_word (word-of a b c w hw pw) ∙ split-is a b c ha hb hc))
+      ∙ values-of (a / 4) (a % 4 * 16 + b / 16) (b % 16 * 4 + c / 64) (c % 64) omega omega omega omega)
+
+-- ---- Values to characters
+
+moved-url : (v : ℕ) → v < 64 → eqb (moved (steps true) v) (sym true v) ≡ true
+moved-url = of_all_below 64 (λ v. eqb (moved (steps true) v) (sym true v)) refl
+
+moved-std : (v : ℕ) → v < 64 → eqb (moved (steps false) v) (sym false v) ≡ true
+moved-std = of_all_below 64 (λ v. eqb (moved (steps false) v) (sym false v)) refl
+
+pub moved-is : (url : Bool) (v : ℕ) → v < 64 → moved (steps url) v ≡ sym url v
+moved-is true v h = let t = moved-url v h in grind
+moved-is false v h = let t = moved-std v h in grind
+
+-- ---- A whole vector
+
+listed4 : (l : List ℕ) → 4 ≤ length l → take 4 l ≡ [ at l 0, at l 1, at l 2, at l 3 ]
+listed4 [] h = absurd omega
+listed4 (a ∷ []) h = absurd omega
+listed4 (a ∷ (b ∷ [])) h = absurd omega
+listed4 (a ∷ (b ∷ (c ∷ []))) h = absurd omega
+listed4 (a ∷ (b ∷ (c ∷ (d ∷ l)))) h = refl
+
+at-drop : (n : ℕ) (l : List ℕ) (k : ℕ) → at (drop n l) k ≡ at l (n + k)
+at-drop n l k = get_or-drop n l k 0
+
+quarters : (l : List ℕ) → length l ≡ 16
+    → l ≡ take 4 (drop 0 l) ++ (take 4 (drop 4 l) ++ (take 4 (drop 8 l) ++ take 4 (drop 12 l)))
+quarters l h =
+    next 0 ∙ ap (λ t. take 4 (drop 0 l) ++ t) (next 4 ∙ ap (λ t. take 4 (drop 4 l) ++ t)
+      (next 8 ∙ ap (λ t. take 4 (drop 8 l) ++ t) (flip (take_of_length-le (drop 12 l) {i = 4} (omega (length-drop 12 l, h))))))
+  where
+    next : (n : ℕ) → drop n l ≡ take 4 (drop n l) ++ drop (n + 4) l
+    next n = flip (take-append-drop 4 (drop n l)) ∙ ap (λ t. take 4 (drop n l) ++ t) (drop-drop 4 n l)
+
+twelve : (url : Bool) (l : List ℕ) → 12 ≤ length l
+    → encode url false (take 12 l) ≡ quad url (at l 0) (at l 1) (at l 2) ++ (quad url (at l 3) (at l 4) (at l 5)
+        ++ (quad url (at l 6) (at l 7) (at l 8) ++ quad url (at l 9) (at l 10) (at l 11)))
+twelve url (a ∷ (b ∷ (c ∷ (d ∷ (e ∷ (f ∷ (g ∷ (h ∷ (i ∷ (j ∷ (k ∷ (m ∷ l)))))))))))) long = refl
+twelve url l long = absurd omega
+
+-- One group of four characters.
+group-chars : (url : Bool) (r v : List ℕ) (i a b c : ℕ) → i < 4 → length r ≡ 16 → length v ≡ 16
+    → a < 256 → b < 256 → c < 256
+    → ((k : ℕ) → k < 16 → at r k ≡ moved (steps url) (at v k))
+    → take 4 (drop (4 * i) v) ≡ four a b c
+    → take 4 (drop (4 * i) r) ≡ quad url a b c
+group-chars url r v i a b c hi lr lv ha hb hc same p =
+    let long : 4 ≤ length (drop (4 * i) r) = omega (length-drop (4 * i) r) in
+    let longv : 4 ≤ length (drop (4 * i) v) = omega (length-drop (4 * i) v) in
+    let f = flip (listed4 (drop (4 * i) v) longv) ∙ p in
+    let one : (k : ℕ) → k < 4 → (x : ℕ) → x < 64 → at (drop (4 * i) v) k ≡ x → at (drop (4 * i) r) k ≡ sym url x =
+          λ k hk x hx e. at-drop (4 * i) r k ∙ (same (4 * i + k) omega
+            ∙ (ap (moved (steps url)) (flip (at-drop (4 * i) v k) ∙ e) ∙ moved-is url x hx)) in
+    let q0 = one 0 omega (a / 4) omega (ap (λ l. at l 0) f) in
+    let q1 = one 1 omega (a % 4 * 16 + b / 16) omega (ap (λ l. at l 1) f) in
+    let q2 = one 2 omega (b % 16 * 4 + c / 64) omega (ap (λ l. at l 2) f) in
+    let q3 = one 3 omega (c % 64) omega (ap (λ l. at l 3) f) in
+    listed4 (drop (4 * i) r) long ∙ (λ j. [ q0 j, q1 j, q2 j, q3 j ])
+
+pub vector-chars : (url : Bool) (l t v r table out : List ℕ) → length l ≡ 16 → Bytes l → t ≡ take 16 l
+    → length v ≡ 16 → length r ≡ 16 → table ≡ steps url
+    → ((i : ℕ) → i < 4 → take 4 (drop (4 * i) v) ≡ four (at t (3 * i)) (at t (3 * i + 1)) (at t (3 * i + 2)))
+    → ((i : ℕ) → i < 16 → at r i ≡ moved table (at v i))
+    → out ≡ r
+    → out ≡ encode url false (take 12 l)
+vector-chars url l t v r table out long b pt lv lr ps split chars po =
+    let whole : t ≡ l = pt ∙ take_of_length-le l {i = 16} omega in
+    let lt : (k : ℕ) → k < 16 → at l k < 256 = λ k hk. at-most l b k omega in
+    let same : (k : ℕ) → k < 16 → at r k ≡ moved (steps url) (at v k) =
+          λ k hk. chars k hk ∙ ap (λ s. moved s (at v k)) ps in
+    let g : (i : ℕ) → i < 4 → take 4 (drop (4 * i) r) ≡ quad url (at l (3 * i)) (at l (3 * i + 1)) (at l (3 * i + 2)) =
+          λ i hi. group-chars url r v i _ _ _ hi lr lv (lt (3 * i) omega) (lt (3 * i + 1) omega) (lt (3 * i + 2) omega) same
+            (split i hi ∙ (λ j. four (at (whole j) (3 * i)) (at (whole j) (3 * i + 1)) (at (whole j) (3 * i + 2)))) in
+    po ∙ (quarters r lr
+      ∙ ((λ j. g 0 omega j ++ (g 1 omega j ++ (g 2 omega j ++ g 3 omega j)))
+      ∙ flip (twelve url l omega)))
+
+-- ---- The loops
+
+-- One turn of the loop over sixteen vectors.
+pub block-turn : (url : Bool) (l old part new text rest : List ℕ) (j j1 e : ℕ) → j < 16 → length l ≡ 196 → j1 ≡ j + 1
+    → e ≡ 16 * j + 16 → e ≤ length old → length new ≡ 16
+    → part ≡ drop (12 * j) (take (12 * j + 16) l)
+    → new ≡ encode url false (take 12 part)
+    → text ≡ (take (16 * j) (take e old) ++ new) ++ rest
+    → take (16 * j) old ≡ encode url false (take (12 * j) l)
+    → take (16 * j1) text ≡ encode url false (take (12 * j1) l)
+block-turn url l old part new text rest j j1 e hj long p pe he ln pp pn pt inv =
+    let m : 16 * j1 ≡ 16 * j + 16 = omega in
+    let m2 : 12 * j + 12 ≡ 12 * j1 = omega in
+    let z : 12 * j % 3 ≡ 0 = omega in
+    let here : new ≡ encode url false (take 12 (drop (12 * j) l)) =
+          pn ∙ ap (encode url false) (ap (take 12) (pp ∙ part-of l (12 * j) 16) ∙ take-take 12 16 (drop (12 * j) l)) in
+    (λ i. take (m i) (pt i))
+      ∙ (stored (16 * j) 16 e old new rest omega he omega
+      ∙ ((λ i. inv i ++ (take_of_length-le new {i = 16} omega ∙ here) i)
+      ∙ (flip (encode-step url l (12 * j) 12 z omega) ∙ ap (λ k. encode url false (take k l)) m2)))
+
+-- What a call on m bytes from i on, with four more to read, gives to the loops of src/lib.rt.
+pub block-piece : (url : Bool) (l part text : List ℕ) (i m : ℕ) → part ≡ drop i (take (i + (m + 4)) l)
+    → text ≡ encode url false (take m part) → text ≡ encode url false (take m (drop i l))
+block-piece url l part text i m pp pt =
+    let low : min m (m + 4) ≡ m = omega in
+    pt ∙ ap (encode url false) (ap (take m) (pp ∙ part-of l i (m + 4))
+      ∙ (take-take m (m + 4) (drop i l) ∙ ap (λ k. take k (drop i l)) low))

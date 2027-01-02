@@ -20,6 +20,7 @@ from Rattle.crypto_base64.specs.Lemmas.Groups use chars, chars-of
 from Rattle.crypto_base64.specs.Lemmas.Steps use encode-rest
 from Rattle.crypto_base64.specs.Lemmas.Ends use drop1, drop2, drop3, drop4-all, drop5, none-left, one-of-quad, two-of-quad
 from Rattle.crypto_base64.specs.Lemmas.Turns use encoded-more, piece, six-from
+from Rattle.crypto_base64.specs.Lemmas.Blocks use block-piece
 
 pub encode_six-returns {𝓁} : needs.encode_six-returns-goal {𝓁}
 encode_six-returns known =
@@ -32,7 +33,7 @@ encode_six-returns known =
       ∙ (ap (big_endian 8) w ∙ chars-of known.args.url _ _ _ _ _ _ 0 0 r.a r.b r.c r.d r.e r.f omega omega)
 
 pub encode-blocks-init {𝓁} : needs.encode-blocks-init-goal {𝓁}
-encode-blocks-init known = (omega, refl, sym (append-nil _))
+encode-blocks-init known = (omega, refl, known.reserve.ensures.keeps ∙ sym (append-nil _))
 
 pub encode-blocks-preserved {𝓁} : needs.encode-blocks-preserved-goal {𝓁}
 encode-blocks-preserved known =
@@ -40,9 +41,9 @@ encode-blocks-preserved known =
     let i = known.blocks.i in
     let l = known.args.input.now in
     let n : known.len-n.result ≡ length l = known.len-n.ensures.value in
-    let test : 194 ≤ known.len-n.result - i = known.blocks-test.is in
-    let text = piece known.args.url l known.index.result.now known.encode_words-text.result known.index-2.result.now i 32
-          known.index-2.ensures.value known.encode_words-text.ensures.value known.index.ensures.value in
+    let test : 196 ≤ known.len-n.result - i = known.blocks-test.is in
+    let text = block-piece known.args.url l known.index.result.now known.encode_blocks-text.result i 192
+          known.index.ensures.value known.encode_blocks-text.ensures.value in
     ( omega (known.i.is, test), omega (known.i.is, inv.1)
     , encoded-more known.args.url l _ _ _ _ i known.i.result 192 inv.1 (omega (n, inv.0)) known.i.is inv.2
         (equal_appends known.extend_from_slice.ensures.value) text )
@@ -53,13 +54,11 @@ encode-rest-preserved known =
     let i = known.rest.i in
     let l = known.args.input.now in
     let n : known.len-n.result ≡ length l = known.len-n.ensures.value in
-    let test : 8 ≤ known.len-n.result - i = known.rest-test.is in
-    let c = known.count.result in
-    let few : 6 * c + 2 ≤ known.len-n.result - i = omega (known.count.is, test) in
-    let text = piece known.args.url l known.index-3.result.now known.encode_words-text-2.result known.index-4.result.now i c
-          known.index-4.ensures.value known.encode_words-text-2.ensures.value known.index-3.ensures.value in
-    ( omega (known.i.is, few), omega (known.i.is, inv.1), omega (known.i.is, inv.2)
-    , encoded-more known.args.url l _ _ _ _ i known.i.result (6 * c) inv.1 (omega (n, inv.0)) known.i.is inv.3
+    let test : 16 ≤ known.len-n.result - i = known.rest-test.is in
+    let text = block-piece known.args.url l known.index-2.result.now known.encode_block-text.result i 12
+          known.index-2.ensures.value known.encode_block-text.ensures.value in
+    ( omega (known.i.is, test), omega (known.i.is, inv.1)
+    , encoded-more known.args.url l _ _ _ _ i known.i.result 12 inv.1 (omega (n, inv.0)) known.i.is inv.2
         (equal_appends known.extend_from_slice-2.ensures.value) text )
 
 pub encode-words-preserved {𝓁} : needs.encode-words-preserved-goal {𝓁}
@@ -94,6 +93,69 @@ encode-returns known =
 
 pub encode-returns-clause-ascii {𝓁} : needs.encode-returns-clause-ascii-goal {𝓁}
 encode-returns-clause-ascii known = encode-ascii known.args.url known.args.pad known.args.input.now known.ranges.input-items
+
+-- ---- The same without vectors
+
+pub encode_portable-blocks-init {𝓁} : needs.encode_portable-blocks-init-goal {𝓁}
+encode_portable-blocks-init known = (omega, refl, sym (append-nil _))
+
+pub encode_portable-blocks-preserved {𝓁} : needs.encode_portable-blocks-preserved-goal {𝓁}
+encode_portable-blocks-preserved known =
+    let inv = known.blocks.invariant in
+    let i = known.blocks.i in
+    let l = known.args.input.now in
+    let n : known.len-n.result ≡ length l = known.len-n.ensures.value in
+    let test : 194 ≤ known.len-n.result - i = known.blocks-test.is in
+    let text = piece known.args.url l known.index.result.now known.encode_words-text.result known.index-2.result.now i 32
+          known.index-2.ensures.value known.encode_words-text.ensures.value known.index.ensures.value in
+    ( omega (known.i.is, test), omega (known.i.is, inv.1)
+    , encoded-more known.args.url l _ _ _ _ i known.i.result 192 inv.1 (omega (n, inv.0)) known.i.is inv.2
+        (equal_appends known.extend_from_slice.ensures.value) text )
+
+pub encode_portable-rest-preserved {𝓁} : needs.encode_portable-rest-preserved-goal {𝓁}
+encode_portable-rest-preserved known =
+    let inv = known.rest.invariant in
+    let i = known.rest.i in
+    let l = known.args.input.now in
+    let n : known.len-n.result ≡ length l = known.len-n.ensures.value in
+    let test : 8 ≤ known.len-n.result - i = known.rest-test.is in
+    let c = known.count.result in
+    let few : 6 * c + 2 ≤ known.len-n.result - i = omega (known.count.is, test) in
+    let text = piece known.args.url l known.index-3.result.now known.encode_words-text-2.result known.index-4.result.now i c
+          known.index-4.ensures.value known.encode_words-text-2.ensures.value known.index-3.ensures.value in
+    ( omega (known.i.is, few), omega (known.i.is, inv.1), omega (known.i.is, inv.2)
+    , encoded-more known.args.url l _ _ _ _ i known.i.result (6 * c) inv.1 (omega (n, inv.0)) known.i.is inv.3
+        (equal_appends known.extend_from_slice-2.ensures.value) text )
+
+pub encode_portable-words-preserved {𝓁} : needs.encode_portable-words-preserved-goal {𝓁}
+encode_portable-words-preserved known =
+    let inv = known.words.invariant in
+    let i = known.words.i in
+    let l = known.args.input.now in
+    let n : known.len-n.result ≡ length l = known.len-n.ensures.value in
+    let test : 6 ≤ known.len-n.result - i = known.words-test.is in
+    let url = known.args.url in
+    let six = six-from l i _ _ _ _ _ _ known.element-input.is known.element-input-2.is known.element-input-3.is
+          known.element-input-4.is known.element-input-5.is known.element-input-6.is in
+    let text = known.encode_six-text.ensures.value
+          ∙ (ap (λ t. quad url known.element-input.value known.element-input-2.value known.element-input-3.value ++ t)
+                (sym (append-nil (quad url known.element-input-4.value known.element-input-5.value known.element-input-6.value))) ∙ sym (ap (encode url false) six)) in
+    ( omega (known.i.is, test), omega (known.i.is, inv.1)
+    , encoded-more url l _ _ _ _ i known.i.result 6 inv.1 (omega (n, inv.0)) known.i.is inv.2
+        (equal_appends known.extend_from_slice-3.ensures.value) text )
+
+pub encode_portable-returns {𝓁} : needs.encode_portable-returns-goal {𝓁}
+encode_portable-returns known =
+    let inv = known.words.invariant in
+    let i = known.words.i in
+    let l = known.args.input.now in
+    let url = known.args.url in
+    let pad = known.args.pad in
+    let n : known.len-n.result ≡ length l = known.len-n.ensures.value in
+    known.encode_last.ensures.value
+      ∙ (ap (λ t. t ++ encode url pad (drop i l)) inv.2
+      ∙ (append_assoc known.args.out.old (encode url false (take i l)) (encode url pad (drop i l))
+      ∙ ap (λ t. known.args.out.old ++ t) (sym (encode-rest url pad l i inv.1 (omega (n, inv.0))))))
 
 pub encode_one-returns {𝓁} : needs.encode_one-returns-goal {𝓁}
 encode_one-returns known =

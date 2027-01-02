@@ -8,7 +8,7 @@ from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
     ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
-from native.List use get_elem?
+from native.List use get_elem?, get_or
 from std.List use append-nil, append_assoc
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
@@ -16,6 +16,9 @@ use Rattle.crypto_base64.crate.needs as needs
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from Rattle.crypto_base64.types use Padding
 from Rattle.crypto_base64.specs.Rfc4648 use and_then, decode_from, encode, quad
+from Rattle.crypto_base64.specs.Words use close_gaps, ends, little_endian, of_le, values_raw, wrongs_raw
+from Rattle.crypto_base64.specs.Lemmas.Groups use bytes_at
+from Rattle.crypto_base64.specs.Lemmas.Tail use four-symbols, get_or-of, group-of, three-symbols
 from Rattle.crypto_base64.specs.Lemmas.Ends use
     After, drop1, drop2, drop3, drop4-all, drop5, first-wrong, fourth-wrong, last-four, last-one, last-three,
     last-three-pad, last-two, last-two-pad, last-two-pads, none-left, pad-before, second-wrong, third-wrong
@@ -24,6 +27,57 @@ from Rattle.crypto_base64.specs.Lemmas.Ends use
 back : (url : Bool) (mode : Padding) (n : ℕ) (out l t : List ℕ) → drop n l ≡ t
     → After url mode n out t ≡ and_then (Ok out) (decode_from url mode n (drop n l))
 back url mode n out l t e = ap (After url mode n out) (sym e)
+
+pub group_at_once-returns {𝓁} : needs.group_at_once-returns-goal {𝓁}
+group_at_once-returns known x h =
+    let a = known.args in
+    let r = known.ranges in
+    let l = [ a.c0, a.c1, a.c2, a.c3, 65, 65, 65, 65 ] in
+    let e = known.ends_from.ensures.value in
+    let w = known.from_le_bytes.ensures.value.0 in
+    let g = known.close_gaps.result in
+    let z : wrongs_raw (ends a.url) (of_le l) ≡ 0 =
+          sym (known.values-word.ensures.wrong ∙ (λ i. wrongs_raw (e i) (w i))) ∙ known.if-wrong-ne0.is in
+    let pg : g ≡ close_gaps (values_raw (ends a.url) (of_le l)) =
+          known.close_gaps.ensures.value ∙ ap close_gaps (known.values-word.ensures.value ∙ (λ i. values_raw (e i) (w i))) in
+    let at : (k : ℕ) → get_elem? known.to_le_bytes-bytes.result k ≡ get_elem? (little_endian 8 g) k =
+          λ k. ap (λ t. get_elem? t k) known.to_le_bytes-bytes.ensures.value in
+    let q0 : Some known.element-bytes.value ≡ Some (g % 256) = sym known.element-bytes.is ∙ at 0 in
+    let q1 : Some known.element-bytes-2.value ≡ Some (g / 256 % 256) = sym known.element-bytes-2.is ∙ at 1 in
+    let q2 : Some known.element-bytes-3.value ≡ Some (g / 256 / 256 % 256) = sym known.element-bytes-3.is ∙ at 2 in
+    let b0 : known.element-bytes.value ≡ g % 256 = cc q0 in
+    let b1 : known.element-bytes-2.value ≡ g / 256 % 256 = cc q1 in
+    let b2 : known.element-bytes-3.value ≡ g / 256 / 256 % 256 = cc q2 in
+    let b : [ known.element-bytes.value, known.element-bytes-2.value, known.element-bytes-3.value ] ≡ take 3 (bytes_at a.url (of_le l)) =
+          (λ i. [ b0 i, b1 i, b2 i ]) ∙ ap (λ t. take 3 (little_endian 6 t)) pg in
+    group-of a.url a.c0 a.c1 a.c2 a.c3 r.c0 r.c1 r.c2 r.c3 z ∙ (ap Some (sym b) ∙ h)
+
+pub decode_end-returns-in-Some {𝓁} : needs.decode_end-returns-in-Some-goal {𝓁}
+decode_end-returns-in-Some known =
+    let a = known.args in
+    let c : length a.input.now ≡ a.n + 4 = omega (known.if-count-eq4.is, known.count.is, known.len.ensures.value, known.requires) in
+    ap Ok (equal_appends known.extend_from_slice.ensures.value)
+      ∙ (four-symbols a.url a.mode a.n a.out
+          known.element-input.value known.element-input-2.value known.element-input-3.value known.element-input-4.value known.in-Some.field-0
+          (known.group_at_once.ensures.value known.in-Some.field-0 known.in-Some.is)
+      ∙ back a.url a.mode a.n a.out a.input.now _
+          (drop4-all a.input.now a.n _ _ _ _ known.element-input.is known.element-input-2.is known.element-input-3.is
+            known.element-input-4.is c))
+
+pub decode_end-returns-then-bytes-eq0 {𝓁} : needs.decode_end-returns-then-bytes-eq0-goal {𝓁}
+decode_end-returns-then-bytes-eq0 known =
+    let a = known.args in
+    let x = known.in-Some-group_at_once.field-0 in
+    let c : length a.input.now ≡ a.n + 3 = omega (known.if-count-eq3.is, known.count.is, known.len.ensures.value, known.requires) in
+    let low : get_or x 2 0 ≡ 0 = get_or-of x 2 _ known.element-bytes.is ∙ known.if-bytes-eq0.is in
+    ap Ok (equal_appends known.extend_from_slice-then-bytes-eq0.ensures.value
+        ∙ ap (λ t. a.out ++ t) known.index.ensures.value)
+      ∙ (three-symbols a.url a.mode a.n a.out
+          known.element-input.value known.element-input-2.value known.element-input-3.value x
+          (known.group_at_once-then-padded.ensures.value x known.in-Some-group_at_once.is) low
+          (sym known.padded.ensures.value ∙ known.if-padded.is)
+      ∙ back a.url a.mode a.n a.out a.input.now _
+          (drop3 a.input.now a.n _ _ _ known.element-input.is known.element-input-2.is known.element-input-3.is c))
 
 pub decode_last-returns-then-count-eq0 {𝓁} : needs.decode_last-returns-then-count-eq0-goal {𝓁}
 decode_last-returns-then-count-eq0 known =

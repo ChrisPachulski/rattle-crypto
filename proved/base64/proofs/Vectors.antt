@@ -1,0 +1,107 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Vectors ⦃this_target : ThisTarget⦄ where
+
+-- src/vectors.rt computes the characters of twelve bytes at a time.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, get_or-replicate, length-replicate, length-zip_with, replicate, take_of_length-le
+from native.Bool use ltb
+from std.List use map, zip_with
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Numbers.Simd use get_or-select_lanes
+from Rattle.core.specs.Numbers.Simd use bools, select_lanes
+use Rattle.crypto_base64.crate.needs as needs
+from Rattle.crypto_base64.specs.Rfc4648 use encode
+from Rattle.crypto_base64.specs.Words use little_endian
+from Rattle.crypto_base64.specs.Vectors use at, class_of, four, moved, steps
+from Rattle.crypto_base64.specs.Lemmas.Turns use at-most
+from Rattle.crypto_base64.specs.Lemmas.Blocks use block-turn, by, mapped, picked, split-lane, split_word, two, vector-chars, zipped
+
+pub vectors-split-returns {𝓁} : needs.vectors-split-returns-goal {𝓁}
+vectors-split-returns known i h =
+    let t = known.args.text in
+    let long : length t ≡ 16 = known.ranges.text-length in
+    let small : (k : ℕ) → k < 16 → at t k < 256 = known.ranges.text-lanes in
+    let word = known.from_le_bytes-word.result in
+    let lw : length word ≡ 4 = known.from_le_bytes-word.range-length in
+    let bytes = sym (picked t known.from_array-order.result known.swizzle_dyn.result i h long
+          known.from_array-order.ensures.value known.swizzle_dyn.ensures.value)
+          ∙ known.from_le_bytes-word.ensures.value i h in
+    let p1 = by 4 (λ x y. x / 2 ^ (y % 32)) 18 word _ known.shr-first.result i h lw known.splat.ensures.value known.shr-first.ensures.value in
+    let p2 = by 4 (λ x y. x / 2 ^ (y % 32)) 4 word _ known.shr.result i h lw known.splat-2.ensures.value known.shr.ensures.value in
+    let q2 = by 4 bit_and 0x00003f00 known.shr.result _ known.bitand-second.result i h known.shr.range-length
+          known.splat-3.ensures.value known.bitand-second.ensures.value in
+    let p3 = by 4 (λ x y. x * 2 ^ (y % 32) % 2 ^ 32) 10 word _ known.shl.result i h lw known.splat-4.ensures.value known.shl.ensures.value in
+    let q3 = by 4 bit_and 0x003f0000 known.shl.result _ known.bitand-third.result i h known.shl.range-length
+          known.splat-5.ensures.value known.bitand-third.ensures.value in
+    let p4 = by 4 (λ x y. x * 2 ^ (y % 32) % 2 ^ 32) 24 word _ known.shl-2.result i h lw known.splat-6.ensures.value known.shl-2.ensures.value in
+    let q4 = by 4 bit_and 0x3f000000 known.shl-2.result _ known.bitand-fourth.result i h known.shl-2.range-length
+          known.splat-7.ensures.value known.bitand-fourth.ensures.value in
+    let o1 = two 4 bit_or _ _ known.bitor.result i h known.shr-first.range-length known.bitand-second.range-length known.bitor.ensures.value in
+    let o2 = two 4 bit_or _ _ known.bitor-2.result i h known.bitor.range-length known.bitand-third.range-length known.bitor-2.ensures.value in
+    let o3 = two 4 bit_or _ _ known.bitor-3.result i h known.bitor-2.range-length known.bitand-fourth.range-length known.bitor-3.ensures.value in
+    let r : at known.bitor-3.result i ≡ split_word (at word i) =
+          o3 ∙ (λ j. bit_or ((o2 ∙ (λ k. bit_or ((o1 ∙ (λ m. bit_or (p1 m) ((q2 ∙ ap (λ x. bit_and x 0x00003f00) p2) m))) k)
+              ((q3 ∙ ap (λ x. bit_and x 0x003f0000) p3) k))) j)
+            ((q4 ∙ ap (λ x. bit_and x 0x3f000000) p4) j)) in
+    split-lane (at t (3 * i)) (at t (3 * i + 1)) (at t (3 * i + 2)) (at word i) (at known.bitor-3.result i) _
+      (small (3 * i) omega) (small (3 * i + 1) omega) (small (3 * i + 2) omega) (known.from_le_bytes-word.range-lanes i h)
+      bytes r (known.to_le_bytes.ensures.value i h)
+
+pub vectors-symbols-returns {𝓁} : needs.vectors-symbols-returns-goal {𝓁}
+vectors-symbols-returns known i h =
+    let x = known.args.values in
+    let table = known.args.steps in
+    let long : length x ≡ 16 = known.ranges.values-length in
+    let late = by 16 (λ a b. a - b) 51 x _ known.saturating_sub-late.result i h long known.splat.ensures.value known.saturating_sub-late.ensures.value in
+    let mask : bools known.simd_lt.result ≡ zip_with ltb x (replicate 16 26) =
+          known.simd_lt.ensures.value ∙ ap (zip_with ltb x) known.splat-2.ensures.value in
+    let lr : (c : ℕ) → length (replicate 16 c) ≡ 16 = λ c. length-replicate 16 c in
+    let lm : length (bools known.simd_lt.result) ≡ 16 = ap length mask ∙ (length-zip_with ltb x (replicate 16 26) ∙ omega (long, lr 26)) in
+    let set : get_or (bools known.simd_lt.result) i false ≡ ltb (at x i) 26 =
+          ap (λ l. get_or l i false) mask
+            ∙ (zipped ltb x (replicate 16 26) i false omega (omega (lr 26)) ∙ ap (ltb (at x i)) (get_or-replicate 26 0 16 h)) in
+    let class : at known.select-class.result i ≡ class_of (at x i) =
+          ap (λ l. at l i) (known.select-class.ensures.value ∙ ap (λ a. select_lanes (bools known.simd_lt.result) a known.saturating_sub-late.result) known.splat-3.ensures.value)
+            ∙ (get_or-select_lanes (bools known.simd_lt.result) (replicate 16 13) known.saturating_sub-late.result i 0
+                (omega (h, lm)) (omega (h, lr 13)) (omega (h, known.saturating_sub-late.range-length))
+            ∙ (λ j. cond (set j) (get_or-replicate 13 0 16 h j) (late j))) in
+    let found : at known.swizzle_dyn.result i ≡ at table (class_of (at x i)) =
+          ap (λ l. at l i) known.swizzle_dyn.ensures.value
+            ∙ (mapped (λ index. get_or table index 0) known.select-class.result i omega ∙ ap (at table) class) in
+    two 16 (λ a b. (a + b) % 2 ^ 8) x known.swizzle_dyn.result known.add.result i h long known.swizzle_dyn.range-length known.add.ensures.value
+      ∙ ap (λ b. (at x i + b) % 2 ^ 8) found
+
+pub vectors-encode_lanes-returns {𝓁} : needs.vectors-encode_lanes-returns-goal {𝓁}
+vectors-encode_lanes-returns known =
+    vector-chars known.args.url known.args.input.now known.from_slice.result known.split.result known.symbols.result
+      known.args.steps known.to_array.result known.requires.0 known.ranges.input-items known.from_slice.ensures.value
+      known.split.range-length known.symbols.range-length known.requires.1 known.split.ensures.value known.symbols.ensures.value
+      known.to_array.ensures.value
+
+pub vectors-encode_block-returns {𝓁} : needs.vectors-encode_block-returns-goal {𝓁}
+vectors-encode_block-returns known = known.encode_lanes.ensures.value
+
+pub vectors-encode_blocks-store-preserved {𝓁} : needs.vectors-encode_blocks-store-preserved-goal {𝓁}
+vectors-encode_blocks-store-preserved known =
+    let inv = known.store.invariant in
+    let j = known.store.j in
+    let lt : j < 16 = known.store-test.is in
+    let pn = known.copy_from_slice.ensures.value ∙ known.encode_lanes-symbols.ensures.value in
+    let ln : length known.index-2.result.new ≡ 16 = ap length known.copy_from_slice.ensures.value ∙ known.encode_lanes-symbols.range-length in
+    ( omega (lt, known.j.is)
+    , block-turn known.args.url known.args.input.now known.store.text known.index.result.now known.index-2.result.new _ _ j
+        known.j.result (16 * j + 16) lt known.requires known.j.is refl (omega (lt, known.ranges-store.text-length)) ln
+        known.index.ensures.value pn
+        known.index-2.ensures.value.1 inv.1 )
+
+pub vectors-encode_blocks-returns {𝓁} : needs.vectors-encode_blocks-returns-goal {𝓁}
+vectors-encode_blocks-returns known =
+    let inv = known.store.invariant in
+    let e : known.store.j ≡ 16 = omega (inv.0, known.store-test.is) in
+    sym (take_of_length-le known.store.text {i = 256} (omega known.ranges-store.text-length))
+      ∙ subst (λ k. take (16 * k) known.store.text ≡ encode known.args.url false (take (12 * k) known.args.input.now)) e inv.1

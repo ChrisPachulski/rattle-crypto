@@ -1,7 +1,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.crypto_base64.crate.given use block-decode_words-given, block-encode_words-given, decode-given, encode-given
+from Rattle.crypto_base64.crate.given use
+    block-decode_words-given, block-encode_words-given, decode-given, encode-given, encode_portable-given, vectors-encode_blocks-given
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
@@ -20,6 +21,12 @@ block-encode_words = record {
   store-measure = λ now. now.count - now.j;
 }
 
+abbrev pub vectors-encode_blocks {𝓁} : vectors-encode_blocks-given {𝓁, _}
+vectors-encode_blocks = record {
+  store = λ now. (now.j ≤ 16) × (take (16 * now.j) now.text ≡ encoding now.url false (take (12 * now.j) now.input.now));
+  store-measure = λ now. 16 - now.j;
+}
+
 abbrev pub block-decode_words {𝓁} : block-decode_words-given {𝓁, _}
 block-decode_words = record {
   map = λ now. (now.k ≤ now.count)
@@ -32,6 +39,19 @@ block-decode_words = record {
 -- What is written is the encoding of what is read, in whole groups.
 abbrev pub encode {𝓁} : encode-given {𝓁, _}
 encode = record {
+  blocks = λ now. (now.i ≤ now.n) × (now.i % 3 ≡ 0)
+    × (now.out.old ≡ now.args.out.old ++ encoding now.url false (take now.i now.input.now));
+  blocks-measure = λ now. now.n - now.i;
+  rest = λ now. (now.i ≤ now.n) × (now.i % 3 ≡ 0)
+    × (now.out.old ≡ now.args.out.old ++ encoding now.url false (take now.i now.input.now));
+  rest-measure = λ now. now.n - now.i;
+  words = λ now. (now.i ≤ now.n) × (now.i % 3 ≡ 0)
+    × (now.out.old ≡ now.args.out.old ++ encoding now.url false (take now.i now.input.now));
+  words-measure = λ now. now.n - now.i;
+}
+
+abbrev pub encode_portable {𝓁} : encode_portable-given {𝓁, _}
+encode_portable = record {
   blocks = λ now. (now.i ≤ now.n) × (now.i % 3 ≡ 0)
     × (now.out.old ≡ now.args.out.old ++ encoding now.url false (take now.i now.input.now));
   blocks-measure = λ now. now.n - now.i;

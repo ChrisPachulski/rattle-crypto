@@ -47,7 +47,7 @@ stored s m e old new rest hs he hm =
 
 -- ---- Eight characters or bytes
 
-at-most : (l : List ℕ) → Bytes l → (i : ℕ) → i < length l → get_or l i 0 < 256
+pub at-most : (l : List ℕ) → Bytes l → (i : ℕ) → i < length l → get_or l i 0 < 256
 at-most l b i h = b i (get_or l i 0) (get_elem?-eq-get_or l 0 h)
 
 pub eight-from : (l : List ℕ) (i a b c d e f g h : ℕ)

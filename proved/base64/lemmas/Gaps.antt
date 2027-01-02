@@ -57,10 +57,10 @@ clear k m h t = bit_and-mod-two-pow k t m ∙ (ap (λ z. bit_and (t % 2 ^ k) z) 
 -- ---- One lane
 
 -- Numbers without a common digit.
-high-low : (k a b : ℕ) → a % 2 ^ k ≡ 0 → b < 2 ^ k → bit_or a b ≡ a + b
+pub high-low : (k a b : ℕ) → a % 2 ^ k ≡ 0 → b < 2 ^ k → bit_or a b ≡ a + b
 high-low k a b ha hb = bit_or-eq-add a b (bit_and-eq-zero k a b ha hb)
 
-low-high : (k a b : ℕ) → a < 2 ^ k → b % 2 ^ k ≡ 0 → bit_or a b ≡ a + b
+pub low-high : (k a b : ℕ) → a < 2 ^ k → b % 2 ^ k ≡ 0 → bit_or a b ≡ a + b
 low-high k a b ha hb = bit_or-eq-add a b (bit_and_comm a b ∙ bit_and-eq-zero k b a hb ha)
 
 split24 : (t : ℕ) → t < 2 ^ 48

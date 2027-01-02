@@ -141,7 +141,8 @@ pub mod aead {
     }
 }
 
-/// An expanded key. `proved/gcm` encrypts and decrypts with it.
+/// An expanded key. `proved/gcm` encrypts and decrypts with it, or in cargo builds the processor's
+/// instructions for AES, if it has them: that code is tested and not proved.
 #[derive(Clone)]
 pub struct Aes256Gcm {
     cipher: gcm::Aes256Gcm,
@@ -195,10 +196,13 @@ impl Aead for Aes256Gcm {
 }
 
 impl Aes256Gcm {
-    /// The same as `new`, from when there were two ciphers.
+    /// As `new`, without the processor's instructions for AES, so that tests can check both ways
+    /// on one processor.
     #[doc(hidden)]
     pub fn portable(key: &[u8; 32]) -> Aes256Gcm {
-        Aes256Gcm::new(key)
+        Aes256Gcm {
+            cipher: gcm::Aes256Gcm::portable(key),
+        }
     }
 
     /// Encrypts `text` where it is and gives its tag. An error means that the text is above

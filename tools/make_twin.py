@@ -1,7 +1,8 @@
 """Writes twin/src: the Rust dialect copy of proved/*/src that cargo compiles.
 
 Contracts, ghost code and crate attributes go; every line that runs stays as it is.
-A file twin_overrides/PACKAGE/NAME.rs replaces the copy of PACKAGE/src/NAME.rt.
+A file twin_overrides/PACKAGE/NAME.rs replaces the copy of PACKAGE/src/NAME.rt, and is
+added where there is none. Beside a replaced lib.rt, its copy is there too, as proved.rs.
 """
 
 ###############
@@ -85,20 +86,35 @@ def twin_path(source: Path, package: str) -> Path:
     return TWIN / package / ("mod.rs" if str(inner) == "lib.rs" else inner)
 
 
+def copy_text(source: Path, package: str) -> str:
+    """The Rust copy of a source file, with a line that says where it is from."""
+    return HEADER.format(source=source.relative_to(ROOT)) + to_twin(source.read_text(), package)
+
+
 def twin_text(source: Path, package: str) -> str:
     """The copy's text, or the override that stands for it."""
     inner = source.relative_to(PROVED / package / "src").with_suffix(".rs")
     override = OVERRIDES / package / inner
-    header = HEADER.format(source=source.relative_to(ROOT))
-    if override.exists():
-        return override.read_text()
-    return header + to_twin(source.read_text(), package)
+    return override.read_text() if override.exists() else copy_text(source, package)
+
+
+def extra_files(package: str, taken: list[Path]) -> list[tuple[Path, str]]:
+    """Files of twin_overrides/PACKAGE that stand for no source, which only cargo compiles."""
+    found = sorted((OVERRIDES / package).glob("*.rs"))
+    added = [
+        (TWIN / package / path.name, path.read_text())
+        for path in found if path.name != "lib.rs" and TWIN / package / path.name not in taken
+    ]
+    replaced = (OVERRIDES / package / "lib.rs").exists()
+    copy = [(TWIN / package / "proved.rs", copy_text(PROVED / package / "src" / "lib.rt", package))]
+    return added + (copy if replaced else [])
 
 
 def write_twin(package: str) -> list[str]:
     """Writes one package and gives the files written."""
     sources = sorted((PROVED / package / "src").rglob("*.rt"))
-    targets = [(twin_path(source, package), twin_text(source, package)) for source in sources]
+    copies = [(twin_path(source, package), twin_text(source, package)) for source in sources]
+    targets = copies + extra_files(package, [path for path, _ in copies])
     for path, text in targets:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)

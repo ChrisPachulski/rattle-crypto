@@ -1,8 +1,9 @@
 //! Base64 (RFC 4648), with the names, results and errors of the `base64` crate.
 //!
 //! `proved/base64` encodes and decodes. It computes symbols instead of looking them up, so encoding
-//! a secret or decoding a token touches no table. Only whether an input is valid, and where it is
-//! not, decides a branch.
+//! a secret or decoding a token touches no table in memory. Only whether an input is valid, and
+//! where it is not, decides a branch. In cargo builds, processors with SSSE3 or AVX2 encode with
+//! code that is tested and not proved (twin/src/base64/vectors.rs).
 
 use std::fmt;
 
@@ -126,9 +127,10 @@ impl std::error::Error for DecodeError {}
 
 impl Engine for GeneralPurpose {
     fn encode<T: AsRef<[u8]>>(&self, input: T) -> String {
-        let mut output = String::new();
-        self.append(input.as_ref(), &mut output);
-        output
+        let mut text = Vec::new();
+        core::encode(self.url_safe, self.encode_padding, input.as_ref(), &mut text);
+        // It is ASCII, so nothing is ever replaced by "". Taking it over saves a copy.
+        String::from_utf8(text).unwrap_or_default()
     }
 
     fn encode_string<T: AsRef<[u8]>>(&self, input: T, output: &mut String) {

@@ -1,0 +1,25 @@
+-- What src/vectors.rt computes in the lanes of a vector.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_or
+
+abbrev pub at : List ℕ → ℕ → ℕ
+at l i = get_or l i 0
+
+-- The four 6-bit values of three bytes, first bits first.
+abbrev pub four : (a b c : ℕ) → List ℕ
+four a b c = [ a / 4, a % 4 * 16 + b / 16, b % 16 * 4 + c / 64, c % 64 ]
+
+-- What to add to a value of each class, modulo 256.
+abbrev pub steps : Bool → List ℕ
+steps url = [ 71, 252, 252, 252, 252, 252, 252, 252, 252, 252, 252, cond url 239 237, cond url 32 240, 65, 0, 0 ]
+
+abbrev pub class_of : ℕ → ℕ
+class_of v = cond (ltb v 26) 13 (v - 51)
+
+abbrev pub moved : List ℕ → ℕ → ℕ
+moved table v = (v + at table (class_of v)) % 2 ^ 8

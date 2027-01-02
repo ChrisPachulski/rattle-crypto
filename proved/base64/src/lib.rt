@@ -9,8 +9,10 @@
 #![total]
 
 mod block;
+mod vectors;
 
-use block::{decode_words, encode_words, ends_from, ends_to, spread, symbols, values};
+use block::{close_gaps, decode_words, encode_words, ends_from, ends_to, spread, symbols, values};
+use vectors::{encode_block, encode_blocks};
 
 ghost { use Rattle.crypto_base64.specs as specs };
 
@@ -57,6 +59,35 @@ fn encode_six(url: bool, a: u8, b: u8, c: u8, d: u8, e: u8, f: u8) -> [u8; 8]
 pub fn encode(url: bool, pad: bool, input: &[u8], out: &mut Vec<u8>)
     ensures value { out.new ≡ out.old ++ specs.encode url pad input.now }
     ensures ascii { specs.Ascii (specs.encode url pad input.now) }
+{
+    let n: usize = input.len();
+    out.reserve((n / 3usize).wrapping_add(1usize).wrapping_mul(4usize));
+    let mut i: usize = 0usize;
+    'blocks: while n - i >= 196usize {
+        let text = encode_blocks(url, &input[i..i + 196usize]);
+        out.extend_from_slice(&text);
+        i = i + 192usize;
+    }
+    'rest: while n - i >= 16usize {
+        let text = encode_block(url, &input[i..i + 16usize]);
+        out.extend_from_slice(&text);
+        i = i + 12usize;
+    }
+    'words: while n - i >= 6usize {
+        let text = encode_six(
+            url, input[i], input[i + 1usize], input[i + 2usize], input[i + 3usize], input[i + 4usize], input[i + 5usize],
+        );
+        out.extend_from_slice(&text);
+        i = i + 6usize;
+    }
+    encode_last(url, pad, input, i, out);
+}
+
+/// As `encode`, without vectors. Cargo's copy of `encode` has code for some processors that is
+/// only tested, and never in this one.
+#[doc(hidden)]
+pub fn encode_portable(url: bool, pad: bool, input: &[u8], out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ specs.encode url pad input.now }
 {
     let n: usize = input.len();
     let mut i: usize = 0usize;
@@ -236,7 +267,50 @@ pub fn decode(url: bool, mode: Padding, input: &[u8]) -> Result<Vec<u8>, DecodeE
         }
         i = i + 4usize;
     }
-    decode_last(url, mode, input, i, out)
+    decode_end(url, mode, input, i, out)
+}
+
+/// The three bytes of four characters, if all of them are symbols.
+#[inline(always)]
+fn group_at_once(url: bool, c0: u8, c1: u8, c2: u8, c3: u8) -> Option<[u8; 3]>
+    ensures {
+        (x : List ℕ) → result ≡ Some x
+          → specs.three (specs.val url c0) (specs.val url c1) (specs.val url c2) (specs.val url c3) ≡ Some x
+    }
+{
+    // The other four bytes are `A`.
+    let (word, wrong) = values(ends_from(url), u64::from_le_bytes([c0, c1, c2, c3, 65u8, 65u8, 65u8, 65u8]));
+    if wrong != 0u64 {
+        return None;
+    }
+    let bytes = close_gaps(word).to_le_bytes();
+    Some([bytes[0usize], bytes[1usize], bytes[2usize]])
+}
+
+/// As `decode_last`, which is left all that isn't three or four symbols, and every error.
+#[inline(always)]
+fn decode_end(url: bool, mode: Padding, input: &[u8], n: usize, out: Vec<u8>) -> Result<Vec<u8>, DecodeError>
+    requires { (n ≤ length input.now) × (length input.now ≤ n + 4) × (n + 4 < 2 ^ 64) }
+    ensures { result ≡ specs.and_then (Ok out) (specs.decode_from url mode n (drop n input.now)) }
+{
+    let count: usize = input.len() - n;
+    if count == 4usize {
+        if let Some(bytes) = group_at_once(url, input[n], input[n + 1usize], input[n + 2usize], input[n + 3usize]) {
+            let mut out = out;
+            out.extend_from_slice(&bytes);
+            return Ok(out);
+        }
+    } else if count == 3usize && padded(mode, 3u8, 0u8) {
+        if let Some(bytes) = group_at_once(url, input[n], input[n + 1usize], input[n + 2usize], 65u8) {
+            // The unused bits have to be 0.
+            if bytes[2usize] == 0u8 {
+                let mut out = out;
+                out.extend_from_slice(&bytes[0usize..2usize]);
+                return Ok(out);
+            }
+        }
+    }
+    decode_last(url, mode, input, n, out)
 }
 
 /// The three bytes of four characters at offset `n`, or the first of them that is no symbol.

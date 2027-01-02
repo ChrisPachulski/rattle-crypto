@@ -6,6 +6,10 @@ follow theirs, and short declarations are the same. Their licences are kept here
 The proved cores (proved/, and twin/, which is made from it) contain code, definitions and proofs of the
 projects under "Copied into proved/" at the end of this file.
 
+twin/src/gcm/hardware.rs (from tools/twin_overrides/gcm/) is our own Rust for the processor's AES and carry-less
+multiply instructions. Its method, GHASH as POLYVAL over reversed bytes with the products of eight blocks reduced
+together, is that of RFC 8452 and of the crates aes-gcm and ghash and of BearSSL, whose licences are below.
+
 src/signature.rs follows the names and decisions of ring 0.17.14 (Apache-2.0 AND ISC). A comparison of the
 sources found only declarations in common. ring is used by the tests in oracle/, as a crate.
 

@@ -235,3 +235,39 @@ fn long_texts_and_in_place() {
     }
     compared("AES-256-GCM, long texts, and in place", 12, seed);
 }
+
+/// Texts and data of every length up to 300 that start at every offset from a multiple of 16, in
+/// the middle of a buffer whose other bytes have to stay.
+#[test]
+fn unaligned_in_place() {
+    let seed = 0x6c3_0005;
+    let mut rng = Prng::new(seed);
+    let both = Both::new(rng.array());
+    let mut cases = 0;
+    for len in 0..=300 {
+        let nonce: [u8; 12] = rng.array();
+        let our_nonce = OurNonce::try_from(&nonce[..]).unwrap();
+        for offset in 0..16 {
+            let (msg, aad_buffer) = (rng.bytes(len), rng.bytes(offset + len));
+            let aad = &aad_buffer[offset..];
+            let sealed = both.seal(&nonce, &msg, aad);
+            for ours in [&both.ours, &both.portable] {
+                let mut buffer = vec![0xa5u8; 16 + len + 48];
+                let start = buffer.as_ptr().align_offset(16) + offset;
+                let (text, rest) = (start..start + len, start + len);
+                buffer[text.clone()].copy_from_slice(&msg);
+                let tag = ours
+                    .encrypt_in_place_detached(&our_nonce, aad, &mut buffer[text.clone()])
+                    .unwrap();
+                assert_eq!([&buffer[text.clone()], &tag[..]].concat(), sealed);
+                assert!(buffer[..start].iter().chain(&buffer[rest..]).all(|&byte| byte == 0xa5));
+                ours.decrypt_in_place_detached(&our_nonce, aad, &mut buffer[text.clone()], &tag)
+                    .unwrap();
+                assert_eq!(buffer[text], msg[..]);
+                assert!(buffer[..start].iter().chain(&buffer[rest..]).all(|&byte| byte == 0xa5));
+                cases += 2;
+            }
+        }
+    }
+    compared("AES-256-GCM, in place at every offset, 0..=300 bytes", cases, seed);
+}

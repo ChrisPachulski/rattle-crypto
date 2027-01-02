@@ -5,6 +5,7 @@ from Rattle.core.specs.Lemmas.Auto use auto
 
 pub mod Words
 pub mod Encoding
+pub mod Vectors
 pub mod Decoding
 pub mod Last
 

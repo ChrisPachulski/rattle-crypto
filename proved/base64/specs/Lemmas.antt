@@ -6,4 +6,6 @@ pub mod Groups
 pub mod Steps
 pub mod Ends
 pub mod Turns
+pub mod Blocks
+pub mod Tail
 pub mod Kats

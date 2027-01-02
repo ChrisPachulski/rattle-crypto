@@ -12,8 +12,8 @@ SHA-256, HMAC, HKDF, BLAKE2s, AES-256-GCM, base64, RS256 verification and the te
 
 **It has had no security audit, how long it takes isn't proved, and keys aren't wiped from memory.**
 
-**AES-256-GCM is slow**, since it uses no AES instructions: on 64 KiB about 10 times slower than the `aes-gcm` crate when Rattle builds
-it, and about 25 times when cargo does.
+**AES-256-GCM is slow when Rattle builds it**, about 10 times slower than the `aes-gcm` crate on 64 KiB, since the proved code uses no AES
+instructions. Cargo's build uses them and is faster than the crate there, but that code is **tested, not proved**.
 
 | Module | Replaces, and was compared with |
 |---|---|
@@ -56,7 +56,7 @@ of Rattle whose compiler is built. Bazel reads overrides only from the module th
 With cargo: `rattle_crypto = { git = "https://github.com/ChrisPachulski/rattle-crypto" }`. What cargo builds isn't proved, only
 tested: see [Proof status](#proof-status).
 
-There is no C and no assembly in it.
+There is no C and no assembly in it. Cargo's build has `unsafe` code that calls the processor's instructions, in two files of `twin/`.
 
 ## How it works
 
@@ -68,8 +68,9 @@ flowchart TD
     check -->|"no"| stop["no build"]
     check -->|"yes"| api["src/: the names of the usual crates"]
     code -->|"tools/make_twin.py takes the contracts out"| twin["twin/: for cargo, not proved"]
+    fast["tools/twin_overrides/: AES and vector instructions, tested"] --> twin
     twin --> api
-    class specs,code source
+    class specs,code,fast source
     class check,twin,stop step
     class api output
     classDef source fill:#2a4858,stroke:#00f0ff,color:#e0e0e0
@@ -79,7 +80,7 @@ flowchart TD
 
 As far as the source shows, no branch and no table index depends on a secret, with two exceptions: decoding base64 branches on whether
 the text is valid, and where it isn't, and writing a ULID looks its digits up in a table. AES is bitsliced, GHASH multiplies
-integers and base64 computes its symbols. Nobody has checked the compiled code for that.
+integers and base64 computes its symbols, or finds them by a shuffle within a register. Nobody has checked the compiled code for that.
 
 ## Tests
 
@@ -87,6 +88,7 @@ integers and base64 computes its symbols. Nobody has checked the compiled code f
 bazel build //proved/...        # checks every proof
 bazel test //:rattle_crypto_test   # the unit tests, built by Rattle
 cargo test                      # the same, built by rustc
+(cd twin && cargo test --release)   # the code with processor instructions, against plain code
 (cd oracle && cargo test --release)   # against the real crates
 bazel run //bench:bench_crypto   # also: cd bench && cargo run --release
 ```
@@ -96,13 +98,15 @@ bazel run //bench:bench_crypto   # also: cd bench && cargo run --release
 | Proofs, Rattle | all of `proved/` |
 | Unit tests, Rattle | 42 of 42 |
 | Unit tests, rustc | 42 of 42, with vectors from NIST, FIPS and the RFCs |
-| Oracle, rustc, `--release` | 40 of 40 |
+| Code with processor instructions, rustc | 5 of 5 |
+| Oracle, rustc, `--release` | 42 of 42 |
 | Wycheproof and NIST vectors, rustc | 6 of 6 |
 
-Some of what the oracle compares: 2.7 million base64 texts, 42,065 AES-256-GCM cases, 61,685 of hashes, MACs and key derivation,
-859,257 ULIDs and UUIDs, about 298,000 RS256 cases, and the 6,202 PKCS #1 v1.5 vectors of Wycheproof. `oracle/tests/vectors.rs`
-runs Wycheproof's vectors for AES-256-GCM, HMAC and HKDF, and NIST's for AES-256-GCM, HMAC and SHA-256. NIST's files aren't
-included: the top of that file says how to run them. Without `--release` cargo skips the slow RSA tests.
+Some of what the oracle compares: 2.8 million base64 texts, 61,329 AES-256-GCM cases, each with AES instructions and without, 61,685
+of hashes, MACs and key derivation, 859,257 ULIDs and UUIDs, about 298,000 RS256 cases, and the 6,202 PKCS #1 v1.5 vectors of
+Wycheproof. `oracle/tests/vectors.rs` runs Wycheproof's vectors for AES-256-GCM, HMAC and HKDF, and NIST's for AES-256-GCM, HMAC and
+SHA-256. NIST's files aren't included: the top of that file says how to run them. Without `--release` cargo skips the slow RSA
+tests.
 
 `agree/` computes nine checksums over 150,300 results, and Rattle's build and cargo's gave the same ones.
 
@@ -110,24 +114,23 @@ Run with Rattle at commit `3237c1496`, Bazel 9.4.0 and rustc 1.96.1.
 
 ## Speed
 
-Microseconds, medians of 11 rounds. The host wasn't quiet, and macOS held its processor at 78 percent of its speed, so take the times as
+Microseconds, medians of 11 rounds. The host wasn't quiet, and macOS held its processor at 84 to 86 percent of its speed, so take the times as
 rough; the comparisons are from within the rounds. [bench/RESULTS.md](bench/RESULTS.md) has all of it, with four rivals in Rattle.
 
 | | This library, Rattle | This library, cargo | The crates |
 |---|---|---|---|
-| SHA-256 of 1 MiB | 3,290 | 4,244 | 4,552 |
-| HMAC-SHA-256 of about 80 bytes | 1.1 | 1.4 | 1.5 |
-| AES-256-GCM, encrypt 64 KiB | 332 | 785 | 33 |
-| AES-256-GCM, encrypt 256 bytes | 2.4 | 4.2 | 0.3 |
-| base64, encode 1 MiB | 1,163 | 910 | 651 |
-| base64, decode 1 MiB | 542 | 843 | 647 |
-| RS256, verify with 2048 bits | 39 | 46 | 21 |
+| SHA-256 of 1 MiB | 3,121 | 3,955 | 4,265 |
+| HMAC-SHA-256 of about 80 bytes | 0.99 | 1.25 | 1.33 |
+| AES-256-GCM, encrypt 64 KiB | 319 | 23 | 31 |
+| AES-256-GCM, encrypt 256 bytes | 2.3 | 0.21 | 0.30 |
+| base64, encode 1 MiB | 283 | 206 | 581 |
+| base64, decode 1 MiB | 513 | 748 | 618 |
+| RS256, verify with 2048 bits | 36 | 43 | 19 |
 
-Built by Rattle, it was faster than the crates in all 11 rounds on SHA-256, HMAC and decoding base64. Of this table, cargo's build led the
-crates in nearly all rounds only on HMAC, by 8 percent.
+Built by Rattle, it was faster than the crates in all 11 rounds on SHA-256, HMAC and both directions of base64. Cargo's build was faster in
+at least 10 rounds on SHA-256, HMAC, AES-256-GCM with 64 KiB and encoding base64. With 256 bytes it won 9, which we don't count as faster.
 
-An earlier version called C with AES instructions and encrypted 64 KiB in 24 microseconds: about 14 times faster than Rattle's build now,
-and about 34 times faster than cargo's. Rattle has no proofs for those instructions, so it is gone.
+On processors without AES, PCLMULQDQ and AVX, cargo's build runs the copy of the proved AES-256-GCM, which took 785 microseconds for 64 KiB.
 
 ## Proof status
 
@@ -160,8 +163,10 @@ What isn't proved:
 
 - **Timing**, and that keys leave memory. Nothing is wiped.
 - **`src/`**, which gives the cores the names of the crates and is built with `proved = False`; `rand`; and `rsa_test_signing`.
-- **`twin/`, so everything that cargo builds.** It is the same code without its contracts. BLAKE2s and AES use plain words
-  there instead of vectors, which stable Rust lacks.
+- **`twin/`, so everything that cargo builds.** It is the same code without its contracts, and BLAKE2s and AES use plain words
+  there instead of vectors, which stable Rust lacks. Two files are other code: `twin/src/gcm/hardware.rs` is AES-256-GCM with the
+  processor's AES and carry-less multiply instructions, and `twin/src/base64/vectors.rs` encodes base64 with SSSE3 or AVX2. They run
+  where the processor has those, and else the copies do. Tests compare them with the copies and the crates.
 - **Security itself.** That a cipher or a hash can't be broken is an assumption, as everywhere.
 
 ## Limits
@@ -169,7 +174,7 @@ What isn't proved:
 - No SHA-512, no AES-128, no other padding for RSA, no signing for real use, no UUIDs of its own but version 4. It reads any version.
 - Reading a ULID whose first character is above `7` drops its two highest bits, as the `ulid` crate does. The ULID
   specification says to refuse it.
-- AES-256-GCM needs memory for a copy of the text, also where it works in place.
+- The proved AES-256-GCM needs memory for a copy of the text, also where it works in place.
 - RS256 verification takes keys of 2048 to 8192 bits, as ring does. The length is counted in whole bytes, so 2041 bits are enough.
 - Keys aren't wiped from memory.
 - The RSA keys in `src/test_keys.rs` were made for the tests and are public.

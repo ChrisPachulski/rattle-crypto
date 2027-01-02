@@ -2,5 +2,7 @@
 pub mod Rfc4648
 pub from Rfc4648 use *
 pub mod Words
+pub mod Vectors
 pub mod Lemmas
 pub from Words use *
+pub from Vectors use *

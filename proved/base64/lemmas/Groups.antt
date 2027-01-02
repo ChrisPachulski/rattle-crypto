@@ -142,7 +142,7 @@ join-append : (a : List ℕ) (p q : Option (List ℕ)) (b c : List ℕ) → p �
     → join (Some a) (join p q) ≡ Some ((a ++ b) ++ c)
 join-append a p q b c e f = rw (e, f) (ap Some (flip (append_assoc a b c)))
 
-join-inv : (p q : Option (List ℕ)) (x : List ℕ) → join p q ≡ Some x
+pub join-inv : (p q : Option (List ℕ)) (x : List ℕ) → join p q ≡ Some x
     → (a : List ℕ) × (b : List ℕ) × (p ≡ Some a) × (q ≡ Some b) × (x ≡ a ++ b)
 join-inv None q x h = absurd (cc h)
 join-inv (Some a) None x h = absurd (cc h)

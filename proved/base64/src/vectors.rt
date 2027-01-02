@@ -1,0 +1,89 @@
+//! Encoding twelve bytes at a time in a vector of 16. A swizzle inside a vector stands for the
+//! table, so no index into memory depends on the data.
+
+use std::simd::ToBytes;
+use std::simd::prelude::*;
+
+ghost { use Rattle.crypto_base64.specs as specs };
+
+/// What to add to a 6-bit value, by its class: 0 for 26 to 51, 1 to 12 for 52 to 63, and 13 for
+/// those below 26.
+#[inline(always)]
+fn steps(url: bool) -> u8x16
+    ensures { result ≡ specs.steps url }
+{
+    if url {
+        u8x16::from_array([
+            71u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 239u8, 32u8, 65u8, 0u8, 0u8,
+        ])
+    } else {
+        u8x16::from_array([
+            71u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 237u8, 240u8, 65u8, 0u8, 0u8,
+        ])
+    }
+}
+
+/// The sixteen 6-bit values of the first twelve bytes, each in a byte of its own.
+#[inline(always)]
+fn split(text: u8x16) -> u8x16
+    ensures {
+        (i : ℕ) → i < 4 → take 4 (drop (4 * i) result)
+          ≡ specs.four (specs.at text (3 * i)) (specs.at text (3 * i + 1)) (specs.at text (3 * i + 2))
+    }
+{
+    // Three bytes in each lane of 32 bits, the first one highest.
+    let order = u8x16::from_array([
+        2u8, 1u8, 0u8, 255u8, 5u8, 4u8, 3u8, 255u8, 8u8, 7u8, 6u8, 255u8, 11u8, 10u8, 9u8, 255u8,
+    ]);
+    let word = u32x4::from_le_bytes(text.swizzle_dyn(order));
+    let first = word >> u32x4::splat(18u32);
+    let second = (word >> u32x4::splat(4u32)) & u32x4::splat(0x0000_3f00u32);
+    let third = (word << u32x4::splat(10u32)) & u32x4::splat(0x003f_0000u32);
+    let fourth = (word << u32x4::splat(24u32)) & u32x4::splat(0x3f00_0000u32);
+    (first | second | third | fourth).to_le_bytes()
+}
+
+/// The characters of sixteen 6-bit values.
+#[inline(always)]
+fn symbols(steps: u8x16, values: u8x16) -> u8x16
+    ensures { (i : ℕ) → i < 16 → specs.at result i ≡ specs.moved steps (specs.at values i) }
+{
+    let late = values.saturating_sub(u8x16::splat(51u8));
+    let class = values.simd_lt(u8x16::splat(26u8)).select(u8x16::splat(13u8), late);
+    values + steps.swizzle_dyn(class)
+}
+
+/// The characters of the first twelve bytes of `input`, which has four more to read.
+#[inline(always)]
+fn encode_lanes(url: bool, steps: u8x16, input: &[u8]) -> [u8; 16]
+    requires { (length input.now ≡ 16) × (steps ≡ specs.steps url) }
+    ensures { result ≡ specs.encode url false (take 12 input.now) }
+{
+    symbols(steps, split(u8x16::from_slice(input))).to_array()
+}
+
+/// The same with the steps looked up.
+#[inline(always)]
+pub(crate) fn encode_block(url: bool, input: &[u8]) -> [u8; 16]
+    requires { length input.now ≡ 16 }
+    ensures { result ≡ specs.encode url false (take 12 input.now) }
+{
+    encode_lanes(url, steps(url), input)
+}
+
+/// The characters of the first 192 bytes of `input`, which has four more to read.
+#[inline(always)]
+pub(crate) fn encode_blocks(url: bool, input: &[u8]) -> [u8; 256]
+    requires { length input.now ≡ 196 }
+    ensures { result ≡ specs.encode url false (take 192 input.now) }
+{
+    let steps = steps(url);
+    let mut text = [0u8; 256];
+    let mut j: usize = 0usize;
+    'store: while j < 16usize {
+        let symbols = encode_lanes(url, steps, &input[12usize * j..12usize * j + 16usize]);
+        text[16usize * j..16usize * j + 16usize].copy_from_slice(&symbols);
+        j = j + 1usize;
+    }
+    text
+}
